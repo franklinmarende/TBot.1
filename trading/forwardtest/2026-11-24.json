@@ -1,0 +1,283 @@
+{
+ "date": "2026-11-24",
+ "gate": {
+  "open": false,
+  "why": "QQQ prior close 650.87 vs 20d avg 675.58; 9:45 close 640.04"
+ },
+ "morning_signals": [
+  {
+   "symbol": "AAPL",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 352.95,
+   "stop": 345.88,
+   "target": 363.56
+  },
+  {
+   "symbol": "META",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 5,
+   "time": "10:00 AM",
+   "entry": 598.82,
+   "stop": 588.28,
+   "target": 614.63
+  },
+  {
+   "symbol": "AMZN",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 253.87,
+   "stop": 250.53,
+   "target": 258.88
+  },
+  {
+   "symbol": "MSFT",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 493.82,
+   "stop": 488.43,
+   "target": 501.91
+  },
+  {
+   "symbol": "PLTR",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 6,
+   "time": "10:05 AM",
+   "entry": 161.99,
+   "stop": 157.8,
+   "target": 168.28
+  },
+  {
+   "symbol": "AVGO",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 5,
+   "time": "10:00 AM",
+   "entry": 307.99,
+   "stop": 298.41,
+   "target": 322.37
+  },
+  {
+   "symbol": "NFLX",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 58.58,
+   "stop": 57.58,
+   "target": 60.07
+  },
+  {
+   "symbol": "UBER",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 64.81,
+   "stop": 63.43,
+   "target": 66.88
+  }
+ ],
+ "results": [
+  {
+   "date": "2026-11-24",
+   "rule": "v3",
+   "symbol": "AAPL",
+   "time": "9:50 AM",
+   "entry": 352.95,
+   "stop": 345.88,
+   "target": 363.56,
+   "outcome": "flat",
+   "R": 0.061,
+   "taken": false
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "base",
+   "symbol": "AAPL",
+   "time": "9:50 AM",
+   "entry": 352.95,
+   "stop": 349.19,
+   "target": 360.47,
+   "outcome": "flat",
+   "R": 0.114,
+   "taken": true
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "v3",
+   "symbol": "META",
+   "time": "10:00 AM",
+   "entry": 598.82,
+   "stop": 588.28,
+   "target": 614.63,
+   "outcome": "stop",
+   "R": -1.028,
+   "taken": false
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "base",
+   "symbol": "META",
+   "time": "10:00 AM",
+   "entry": 598.82,
+   "stop": 592.78,
+   "target": 610.9,
+   "outcome": "stop",
+   "R": -1.05,
+   "taken": true
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "v3",
+   "symbol": "AMZN",
+   "time": "9:50 AM",
+   "entry": 253.87,
+   "stop": 250.53,
+   "target": 258.88,
+   "outcome": "flat",
+   "R": -0.511,
+   "taken": false
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "base",
+   "symbol": "AMZN",
+   "time": "9:50 AM",
+   "entry": 253.87,
+   "stop": 252.0,
+   "target": 257.6,
+   "outcome": "stop",
+   "R": -1.068,
+   "taken": true
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "v3",
+   "symbol": "MSFT",
+   "time": "9:50 AM",
+   "entry": 493.82,
+   "stop": 488.43,
+   "target": 501.91,
+   "outcome": "flat",
+   "R": 0.226,
+   "taken": false
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "base",
+   "symbol": "MSFT",
+   "time": "9:50 AM",
+   "entry": 493.82,
+   "stop": 490.76,
+   "target": 499.94,
+   "outcome": "target",
+   "R": 1.919,
+   "taken": true
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "v3",
+   "symbol": "PLTR",
+   "time": "10:05 AM",
+   "entry": 161.99,
+   "stop": 157.8,
+   "target": 168.28,
+   "outcome": "flat",
+   "R": -0.185,
+   "taken": false
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "base",
+   "symbol": "PLTR",
+   "time": "10:05 AM",
+   "entry": 161.99,
+   "stop": 159.84,
+   "target": 166.29,
+   "outcome": "stop",
+   "R": -1.038,
+   "taken": true
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "v3",
+   "symbol": "AVGO",
+   "time": "10:00 AM",
+   "entry": 307.99,
+   "stop": 298.41,
+   "target": 322.37,
+   "outcome": "stop",
+   "R": -1.016,
+   "taken": false
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "base",
+   "symbol": "AVGO",
+   "time": "10:00 AM",
+   "entry": 307.99,
+   "stop": 301.01,
+   "target": 321.95,
+   "outcome": "stop",
+   "R": -1.022,
+   "taken": true
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "v3",
+   "symbol": "NFLX",
+   "time": "9:50 AM",
+   "entry": 58.58,
+   "stop": 57.58,
+   "target": 60.07,
+   "outcome": "flat",
+   "R": 0.197,
+   "taken": false
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "base",
+   "symbol": "NFLX",
+   "time": "9:50 AM",
+   "entry": 58.58,
+   "stop": 57.91,
+   "target": 59.9,
+   "outcome": "flat",
+   "R": 0.295,
+   "taken": true
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "v3",
+   "symbol": "UBER",
+   "time": "9:50 AM",
+   "entry": 64.81,
+   "stop": 63.43,
+   "target": 66.88,
+   "outcome": "flat",
+   "R": -0.074,
+   "taken": false
+  },
+  {
+   "date": "2026-11-24",
+   "rule": "base",
+   "symbol": "UBER",
+   "time": "9:50 AM",
+   "entry": 64.81,
+   "stop": 64.12,
+   "target": 66.2,
+   "outcome": "flat",
+   "R": -0.148,
+   "taken": true
+  }
+ ]
+}

@@ -1,0 +1,10 @@
+FORWARD SCORECARD 2026-11-19  (9 sessions: 2026-11-04 to 2026-11-18)
+PASS = >=40 trades, avg R > 0 after costs, t > 2.6, profit factor > 1.2
+
+orb_long_v3        -      {'n': 0}
+orb_short          PASS   {'n': 132, 'avg': 0.193, 'total': 25.5, 'win': 0.53, 'pf': 1.91, 't': 2.94}
+gap_fade_long      -      {'n': 47, 'avg': -0.37, 'total': -17.4, 'win': 0.34, 'pf': 0.19, 't': -4.61}
+vwap_reclaim_long  -      {'n': 0}
+trend_day_hold     -      {'n': 0}
+
+No strategy is 'proven' until it shows PASS here on forward data. Nothing here is an order or advice.

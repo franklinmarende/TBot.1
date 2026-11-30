@@ -1,0 +1,5 @@
+2026-11-19 market {'up_trend': False, 'early_up': True}: 0 signals (orb_long_v3 0, orb_short 0, gap_fade_long 0, vwap_reclaim_long 0, trend_day_hold 0)
+2026-11-20 market {'up_trend': False, 'early_up': False}: 26 signals (orb_long_v3 0, orb_short 20, gap_fade_long 6, vwap_reclaim_long 0, trend_day_hold 0)
+2026-11-23 market {'up_trend': False, 'early_up': True}: 1 signals (orb_long_v3 0, orb_short 0, gap_fade_long 1, vwap_reclaim_long 0, trend_day_hold 0)
+2026-11-24 market {'up_trend': False, 'early_up': False}: 22 signals (orb_long_v3 0, orb_short 19, gap_fade_long 3, vwap_reclaim_long 0, trend_day_hold 0)
+2026-11-25 market {'up_trend': False, 'early_up': False}: 34 signals (orb_long_v3 0, orb_short 10, gap_fade_long 24, vwap_reclaim_long 0, trend_day_hold 0)

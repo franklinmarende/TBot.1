@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Autopilot P&amp;L</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+:root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--mute:#6b6b66;--line:#e4e4df;--up:#1a7f4b;--down:#c23b3b;--accent:#2f5fd0}
+@media (prefers-color-scheme:dark){:root{--bg:#141413;--card:#1e1e1c;--ink:#ecebe6;--mute:#9a9a93;--line:#2e2e2b;--up:#3fbf7f;--down:#ef6b6b;--accent:#7c9cff}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+main{max-width:1060px;margin:0 auto;padding:24px 16px 48px}
+h1{font-size:22px;margin:0 0 4px}.sub{color:var(--mute);font-size:13px;margin-bottom:20px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:16px}
+.tile,.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tile .k{color:var(--mute);font-size:12px;text-transform:uppercase;letter-spacing:.04em}
+.tile .v{font-size:22px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+.up{color:var(--up)}.down{color:var(--down)}
+.card{margin-bottom:16px}.card h2{font-size:15px;margin:0 0 10px}
+.chart{position:relative;height:280px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{text-align:right;padding:6px 8px;border-bottom:1px solid var(--line)}th:first-child,td:first-child{text-align:left}
+th{color:var(--mute);font-weight:500}.empty{color:var(--mute);padding:12px 0}
+.wrap{overflow-x:auto}
+</style></head><body><main>
+<h1>Autopilot P&amp;L</h1>
+<div class="sub" id="sub"></div>
+<div class="tiles" id="tiles"></div>
+<div class="card"><h2>Account P&amp;L over time</h2><div class="chart"><canvas id="cum"></canvas></div></div>
+<div class="card"><h2>P&amp;L by day</h2><div class="chart"><canvas id="day"></canvas></div></div>
+<div class="card"><h2>Today, every 5 minutes</h2><div class="chart"><canvas id="intra"></canvas></div></div>
+<div class="card"><h2>Closed trades</h2><div class="wrap" id="trades"></div></div>
+<div class="card"><h2>Still open</h2><div class="wrap" id="open"></div></div>
+</main>
+<script>
+const D = {"generated": "2026-11-30 08:37 ET", "account": "PAPER", "days": 30, "daily": [{"date": "2026-11-13", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-16", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-17", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-18", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-19", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-20", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-23", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-24", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-25", "equity": 100000.0, "day": 0.0, "total": 0.0}, {"date": "2026-11-27", "equity": 100000.0, "day": 0.0, "total": 0.0}], "intraday": [{"time": "09:30", "pnl": 0.0}, {"time": "09:35", "pnl": 0.0}, {"time": "09:40", "pnl": 0.0}, {"time": "09:45", "pnl": 0.0}, {"time": "09:50", "pnl": 0.0}, {"time": "09:55", "pnl": 0.0}, {"time": "10:00", "pnl": 0.0}, {"time": "10:05", "pnl": 0.0}, {"time": "10:10", "pnl": 0.0}, {"time": "10:15", "pnl": 0.0}, {"time": "10:20", "pnl": 0.0}, {"time": "10:25", "pnl": 0.0}, {"time": "10:30", "pnl": 0.0}, {"time": "10:35", "pnl": 0.0}, {"time": "10:40", "pnl": 0.0}, {"time": "10:45", "pnl": 0.0}, {"time": "10:50", "pnl": 0.0}, {"time": "10:55", "pnl": 0.0}, {"time": "11:00", "pnl": 0.0}, {"time": "11:05", "pnl": 0.0}, {"time": "11:10", "pnl": 0.0}, {"time": "11:15", "pnl": 0.0}, {"time": "11:20", "pnl": 0.0}, {"time": "11:25", "pnl": 0.0}, {"time": "11:30", "pnl": 0.0}, {"time": "11:35", "pnl": 0.0}, {"time": "11:40", "pnl": 0.0}, {"time": "11:45", "pnl": 0.0}, {"time": "11:50", "pnl": 0.0}, {"time": "11:55", "pnl": 0.0}, {"time": "12:00", "pnl": 0.0}, {"time": "12:05", "pnl": 0.0}, {"time": "12:10", "pnl": 0.0}, {"time": "12:15", "pnl": 0.0}, {"time": "12:20", "pnl": 0.0}, {"time": "12:25", "pnl": 0.0}, {"time": "12:30", "pnl": 0.0}, {"time": "12:35", "pnl": 0.0}, {"time": "12:40", "pnl": 0.0}, {"time": "12:45", "pnl": 0.0}, {"time": "12:50", "pnl": 0.0}, {"time": "12:55", "pnl": 0.0}, {"time": "13:00", "pnl": 0.0}], "trades": [{"symbol": "BTC/USD", "qty": 0.0001995, "entry": 60029.938, "exit": 59993.2, "opened": "2026-11-30T06:59:26.950404Z", "closed": "2026-11-30T06:59:33.020167Z", "pnl": -0.01}], "open": [{"symbol": "BTC/USD", "qty": 5.000000000000122e-07, "entry": 60029.938}], "summary": {"total": -0.01, "equity_change": 0.0, "today": 0.0, "trades": 1, "win_rate": 0.0, "best": -0.01, "worst": -0.01, "max_daily_loss": 150}};
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const usd = v => v == null ? "–" : (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const cls = v => v > 0 ? "up" : v < 0 ? "down" : "";
+document.getElementById("sub").textContent = D.account + " account · last " + D.days + " days · updated " + D.generated;
+const S = D.summary;
+const tiles = [["Account change", S.equity_change, true], ["Today", S.today, true], ["Closed trades P&L", S.total, true],
+  ["Trades", S.trades], ["Win rate", S.win_rate == null ? "–" : S.win_rate + "%"], ["Best / worst", usd(S.best) + " / " + usd(S.worst)]];
+document.getElementById("tiles").innerHTML = tiles.map(([k, v, m]) =>
+  `<div class="tile"><div class="k">${k}</div><div class="v ${m ? cls(v) : ""}">${m ? usd(v) : v}</div></div>`).join("");
+Chart.defaults.color = css("--mute"); Chart.defaults.borderColor = css("--line"); Chart.defaults.font.family = "system-ui,sans-serif";
+const money = {ticks:{callback:v => usd(v)}};
+const tip = {callbacks:{label:c => usd(c.parsed.y)}};
+new Chart(cum, {type:"line", data:{labels:D.daily.map(r => r.date), datasets:[{data:D.daily.map(r => r.total),
+  borderColor:css("--accent"), backgroundColor:css("--accent") + "22", fill:true, tension:.25, pointRadius:2}]},
+  options:{maintainAspectRatio:false, plugins:{legend:{display:false}, tooltip:tip}, scales:{y:money}}});
+new Chart(day, {type:"bar", data:{labels:D.daily.map(r => r.date), datasets:[{data:D.daily.map(r => r.day),
+  backgroundColor:D.daily.map(r => r.day < 0 ? css("--down") : css("--up"))}]},
+  options:{maintainAspectRatio:false, plugins:{legend:{display:false}, tooltip:tip}, scales:{y:money}}});
+new Chart(intra, {type:"line", data:{labels:D.intraday.map(r => r.time), datasets:[{data:D.intraday.map(r => r.pnl),
+  borderColor:css("--accent"), pointRadius:0, tension:.2}]},
+  options:{maintainAspectRatio:false, plugins:{legend:{display:false}, tooltip:tip}, scales:{y:money}}});
+const tbl = (rows, cols, empty) => rows.length ? "<table><tr>" + cols.map(c => `<th>${c[0]}</th>`).join("") + "</tr>" +
+  rows.map(r => "<tr>" + cols.map(c => `<td class="${c[2] ? cls(r[c[1]]) : ""}">${c[3] ? c[3](r[c[1]]) : r[c[1]]}</td>`).join("") + "</tr>").join("") +
+  "</table>" : `<div class="empty">${empty}</div>`;
+const when = s => s ? s.replace("T", " ").slice(0, 16) : "";
+document.getElementById("trades").innerHTML = tbl(D.trades, [["Symbol","symbol"],["Shares","qty"],["Entry","entry",0,usd],
+  ["Exit","exit",0,usd],["P&L","pnl",1,usd],["Opened (UTC)","opened",0,when],["Closed (UTC)","closed",0,when]], "No closed trades yet.");
+document.getElementById("open").innerHTML = tbl(D.open, [["Symbol","symbol"],["Shares","qty"],["Entry","entry",0,usd]], "Nothing open.");
+</script></body></html>

@@ -1,0 +1,22 @@
+{
+  "created_by": "trader-entry",
+  "symbol": "PLTR",
+  "setup": "orb",
+  "side": "buy",
+  "date": "2026-11-25",
+  "status": "triggered",
+  "time": "10:00 AM",
+  "bar_start": "09:55",
+  "bar_index": 5,
+  "price": 155.99,
+  "level": 155.12,
+  "interval": "5m",
+  "opening_range": {
+    "high": 155.12,
+    "low": 152.1,
+    "minutes": 15
+  },
+  "source": "yahoo",
+  "checked_at": "2026-11-25T15:01:40Z",
+  "reason": "the 9:55 bar closed above the range high"
+}

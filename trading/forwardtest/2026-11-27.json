@@ -1,0 +1,59 @@
+{
+ "date": "2026-11-27",
+ "gate": {
+  "open": false,
+  "why": "QQQ prior close 633.81 vs 20d avg 666.84; 9:45 close 640.02"
+ },
+ "morning_signals": [
+  {
+   "symbol": "TSLA",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 10,
+   "time": "10:25 AM",
+   "entry": 396.01,
+   "stop": 384.66,
+   "target": 413.04
+  },
+  {
+   "symbol": "META",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 9,
+   "time": "10:20 AM",
+   "entry": 630.44,
+   "stop": 620.8,
+   "target": 644.9
+  },
+  {
+   "symbol": "AMZN",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 7,
+   "time": "10:10 AM",
+   "entry": 250.98,
+   "stop": 248.45,
+   "target": 254.77
+  },
+  {
+   "symbol": "AVGO",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 8,
+   "time": "10:15 AM",
+   "entry": 309.41,
+   "stop": 304.75,
+   "target": 316.4
+  },
+  {
+   "symbol": "CRWD",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 4,
+   "time": "9:55 AM",
+   "entry": 212.99,
+   "stop": 205.77,
+   "target": 223.83
+  }
+ ]
+}

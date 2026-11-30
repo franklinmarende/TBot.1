@@ -1,0 +1,11 @@
+# Python bytecode
+__pycache__/
+*.pyc
+
+# Downloaded price history: large and re-downloadable by the forward-test scripts
+trading/forwardtest/cache/
+trading/forwardtest/cache60m/
+trading/forwardtest/trial/cache/
+
+# Temp files
+*.tmp

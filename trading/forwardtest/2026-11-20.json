@@ -1,0 +1,89 @@
+{
+ "date": "2026-11-20",
+ "gate": {
+  "open": false,
+  "why": "QQQ prior close 645.10 vs 20d avg 683.36; 9:45 close 635.26"
+ },
+ "morning_signals": [
+  {
+   "symbol": "TSLA",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 4,
+   "time": "9:55 AM",
+   "entry": 371.37,
+   "stop": 365.14,
+   "target": 380.71
+  },
+  {
+   "symbol": "META",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 5,
+   "time": "10:00 AM",
+   "entry": 587.09,
+   "stop": 573.48,
+   "target": 607.51
+  },
+  {
+   "symbol": "AMZN",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 4,
+   "time": "9:55 AM",
+   "entry": 257.69,
+   "stop": 251.12,
+   "target": 267.55
+  },
+  {
+   "symbol": "MSFT",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 499.2,
+   "stop": 490.88,
+   "target": 511.69
+  },
+  {
+   "symbol": "PLTR",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 5,
+   "time": "10:00 AM",
+   "entry": 151.59,
+   "stop": 147.55,
+   "target": 157.65
+  },
+  {
+   "symbol": "GOOGL",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 4,
+   "time": "9:55 AM",
+   "entry": 280.36,
+   "stop": 272.83,
+   "target": 291.65
+  },
+  {
+   "symbol": "COIN",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 5,
+   "time": "10:00 AM",
+   "entry": 110.64,
+   "stop": 106.87,
+   "target": 116.29
+  },
+  {
+   "symbol": "SMCI",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 5,
+   "time": "10:00 AM",
+   "entry": 23.37,
+   "stop": 22.74,
+   "target": 24.32
+  }
+ ]
+}

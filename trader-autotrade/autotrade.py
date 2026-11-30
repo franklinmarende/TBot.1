@@ -1,0 +1,604 @@
+#!/usr/bin/env python3
+"""trader-autotrade: runs the whole day-trader pack on its own and places the
+orders that pass, with no yes from you per trade.
+
+    python autotrade.py check                 # settings, keys, account, market clock
+    python autotrade.py run --dry-run         # one full cycle, places nothing
+    python autotrade.py run                   # one cycle
+    python autotrade.py run --loop            # every minute until the session ends
+    python autotrade.py flatten               # close everything it opened today, now
+    python autotrade.py log                   # today's decisions
+
+One cycle:
+  1. Kill switch: if trader/STOP exists, no new trades, and its open trades are closed.
+  2. Sync trader/portfolio.json from the Alpaca account (cash capped at "budget").
+  3. Past flat_by (15:55 New York): close every position it opened today.
+  4. Inside the entry window: scan for opening-range breakouts, then for each hit
+     news -> entry -> exit plan -> time machine -> budget -> risk. The first hit
+     that clears every gate is placed as a bracket order (entry, stop, target).
+     One new trade per cycle, so trader-risk sees each one before the next.
+
+Every gate in the pack still applies. trader-risk's PASS is required and cannot
+be overridden from here: max loss per trade, daily loss limit, trades per day,
+reward:risk, entry window, position size, cash.
+
+Settings live in trader/config.json under "autotrade" (see config.example.json).
+Nothing is ever placed unless "autotrade": {"enabled": true}. A live (real money)
+account also needs "paper": false AND "autotrade": {"live_acknowledged": true}.
+
+Keys: environment variables ALPACA_API_KEY and ALPACA_SECRET_KEY. Never in a file
+in this repo, never in a chat.
+
+Standard library only. Python 3.8+. Not financial advice.
+"""
+import argparse
+import datetime
+import http.client
+import json
+import os
+import subprocess
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PACK = os.path.dirname(HERE)  # the folder that holds trader-scanner, trader-news, ...
+PY = sys.executable or "python3"
+
+CONFIG = "trader/config.json"
+STATE = "trader/state/autotrade.json"
+LOG = "trader/state/autotrade.log"
+STOP_FILE = "trader/STOP"
+
+DEFAULTS = {
+    "enabled": False,               # master switch: nothing is placed while false
+    "live_acknowledged": False,     # required as well as "paper": false for real money
+    "symbols": [],                  # fixed list to scan; empty = the morning daily scan
+    "daily_scan_limit": 0,          # 0 = the whole universe in the morning scan
+    "max_candidates_per_cycle": 5,  # breakout hits to vet per cycle
+    "news_hours": 18,
+    "skip_news_tags": ["halt", "risk", "legal", "capital"],
+    "skip_if_moved_pct": 15.0,      # skip a stock already up or down this much today
+    "stop": "or-mid",
+    "target": "1R",
+    "replays": 5000,
+    "min_sim_avg_R": 0.0,           # time machine: simulated average result, in R
+    "min_history_avg_R": 0.0,       # time machine: the same rule on past sessions
+    "min_history_trades": 10,       # need at least this many past triggers to trust it
+    "loop_every_seconds": 60,
+}
+
+PAPER_URL = "https://paper-api.alpaca.markets"
+LIVE_URL = "https://api.alpaca.markets"
+
+
+class AutoError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- small helpers
+
+def ny_now():
+    """New York time, without needing tz data (US DST rules since 2007)."""
+    utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    y = utc.year
+    mar = datetime.datetime(y, 3, 8)
+    dst_start = mar + datetime.timedelta(days=(6 - mar.weekday()) % 7, hours=7)   # 2nd Sun Mar, 2am EST
+    nov = datetime.datetime(y, 11, 1)
+    dst_end = nov + datetime.timedelta(days=(6 - nov.weekday()) % 7, hours=6)     # 1st Sun Nov, 2am EDT
+    off = -4 if dst_start <= utc < dst_end else -5
+    return utc + datetime.timedelta(hours=off)
+
+
+def hhmm(s):
+    h, m = str(s).split(":")
+    return int(h) * 60 + int(m)
+
+
+def mins(dt):
+    return dt.hour * 60 + dt.minute
+
+
+def fmt_hhmm(m):
+    return "%02d:%02d" % (m // 60, m % 60)
+
+
+def session_times(cfg, clock):
+    """(flat_by, last entry) in New York minutes, pulled in to fit today's real
+    close from Alpaca's clock: flat 5 minutes before it, no entries in the last
+    30. On a 1:00 p.m. early close, 15:55 becomes 12:55."""
+    flat_at = hhmm(cfg.get("flat_by", "15:55"))
+    entries_until = hhmm(cfg.get("no_entries_after", "15:30"))
+    close = str(clock.get("next_close") or "")       # e.g. 2026-11-27T13:00:00-05:00
+    try:
+        close_m = hhmm(close[11:16])
+    except (ValueError, IndexError):
+        return flat_at, entries_until
+    return min(flat_at, close_m - 5), min(entries_until, close_m - 30)
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, data):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
+    os.replace(tmp, path)
+
+
+def log(msg):
+    line = "%s  %s" % (ny_now().strftime("%Y-%m-%d %H:%M:%S ET"), msg)
+    print(line, flush=True)
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def load_config():
+    cfg = read_json(CONFIG)
+    if cfg is None:
+        raise AutoError("no %s. Copy trader-budget/config.example.json there and edit it." % CONFIG)
+    auto = dict(DEFAULTS)
+    auto.update(cfg.get("autotrade") or {})
+    return cfg, auto
+
+
+def step(script, *args, timeout=900):
+    """Run one of the pack's tools. Returns (exit code, stdout)."""
+    path = os.path.join(PACK, script)
+    if not os.path.exists(path):
+        raise AutoError("missing %s. Keep trader-autotrade next to the other trader-* folders." % path)
+    try:
+        r = subprocess.run([PY, path] + [str(a) for a in args], capture_output=True,
+                           text=True, timeout=timeout, encoding="utf-8", errors="replace")
+    except subprocess.TimeoutExpired:
+        return 124, ""
+    if r.returncode not in (0, 1) and r.stderr.strip():
+        log("  %s: %s" % (os.path.basename(script), r.stderr.strip().splitlines()[-1]))
+    return r.returncode, r.stdout
+
+
+# ---------------------------------------------------------------- Alpaca
+
+class Alpaca:
+    def __init__(self, paper):
+        self.key = os.environ.get("ALPACA_API_KEY", "")
+        self.secret = os.environ.get("ALPACA_SECRET_KEY", "")
+        if not self.key or not self.secret:
+            raise AutoError("set ALPACA_API_KEY and ALPACA_SECRET_KEY as environment variables "
+                            "(see the SKILL.md). Never put them in a file in this repo or in a chat.")
+        self.base = PAPER_URL if paper else LIVE_URL
+        self.paper = paper
+
+    def call(self, method, path, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base + path, data=data, method=method, headers={
+            "APCA-API-KEY-ID": self.key, "APCA-API-SECRET-KEY": self.secret,
+            "Content-Type": "application/json", "Accept": "application/json"})
+        # Only GETs are retried: re-sending a POST/DELETE after a timeout could
+        # place or cancel an order twice.
+        attempts = 3 if method == "GET" else 1
+        for i in range(attempts):
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    raw = r.read()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as e:
+                msg = e.read().decode("utf-8", "replace")[:300]
+                if e.code >= 500 and i + 1 < attempts:
+                    time.sleep(2 * (i + 1))
+                    continue
+                raise AutoError("Alpaca %s %s -> %s %s" % (method, path, e.code, msg))
+            except (urllib.error.URLError, TimeoutError, ConnectionError,
+                    http.client.HTTPException, OSError) as e:
+                if i + 1 < attempts:
+                    time.sleep(2 * (i + 1))
+                    continue
+                raise AutoError("cannot reach Alpaca (%s %s): %s" % (
+                    method, path, getattr(e, "reason", None) or repr(e)))
+            except ValueError as e:
+                raise AutoError("Alpaca %s %s returned bad JSON: %s" % (method, path, e))
+
+    def account(self):
+        return self.call("GET", "/v2/account")
+
+    def clock(self):
+        return self.call("GET", "/v2/clock")
+
+    def positions(self):
+        return self.call("GET", "/v2/positions")
+
+    def open_orders(self, symbol):
+        return self.call("GET", "/v2/orders?status=open&nested=true&symbols=%s" % symbol)
+
+    def order(self, oid):
+        return self.call("GET", "/v2/orders/%s" % oid)
+
+    def cancel(self, oid):
+        return self.call("DELETE", "/v2/orders/%s" % oid)
+
+    def close_position(self, symbol):
+        return self.call("DELETE", "/v2/positions/%s" % symbol)
+
+    def place(self, ti):
+        """tool_input (the pack's place_stock_order shape) -> Alpaca REST order."""
+        body = {"symbol": ti["symbol"], "qty": str(ti["qty"]), "side": ti["side"],
+                "type": ti.get("type", "market"), "time_in_force": ti.get("time_in_force", "day")}
+        if ti.get("limit_price"):
+            body["limit_price"] = str(ti["limit_price"])
+        if ti.get("order_class"):
+            body["order_class"] = ti["order_class"]
+        if ti.get("take_profit_limit_price"):
+            body["take_profit"] = {"limit_price": str(ti["take_profit_limit_price"])}
+        if ti.get("stop_loss_stop_price"):
+            body["stop_loss"] = {"stop_price": str(ti["stop_loss_stop_price"])}
+        return self.call("POST", "/v2/orders", body)
+
+
+def wait_fill(api, oid, seconds=20):
+    for _ in range(seconds):
+        o = api.order(oid)
+        if o.get("status") in ("filled", "canceled", "rejected", "expired"):
+            return o
+        time.sleep(1)
+    return api.order(oid)
+
+
+# ---------------------------------------------------------------- state
+
+def today_state(today):
+    st = read_json(STATE, {}) or {}
+    if st.get("date") != today:
+        st = {"date": today, "traded": [], "skipped": {}, "daily_scan": False}
+    return st
+
+
+def sync_portfolio(api, cfg):
+    """trader/portfolio.json mirrors the broker, with cash capped at the budget."""
+    acct = api.account()
+    cash = float(acct.get("cash") or 0)
+    budget = cfg.get("budget")
+    if budget:
+        held = sum(abs(float(p.get("market_value") or 0)) for p in api.positions())
+        cash = min(cash, max(0.0, float(budget) - held))
+    pf = {"cash": round(cash, 2), "positions": [], "synced_from": "alpaca",
+          "synced_at": ny_now().strftime("%Y-%m-%d %H:%M")}
+    for p in api.positions():
+        q = float(p.get("qty") or 0)
+        pf["positions"].append({"ticker": p["symbol"], "shares": q, "lots": [
+            {"id": p["symbol"] + "-1", "date": ny_now().strftime("%Y-%m-%d"),
+             "shares": q, "cost": round(abs(float(p.get("cost_basis") or 0)), 2)}]})
+    write_json("trader/portfolio.json", pf)
+    return acct, pf
+
+
+# ---------------------------------------------------------------- the cycle
+
+def flatten(api, st, why):
+    held = {p["symbol"]: p for p in api.positions()}
+    for sym in list(st["traded"]):
+        if sym not in held:
+            continue
+        for o in api.open_orders(sym):
+            try:
+                api.cancel(o["id"])
+            except AutoError as e:
+                log("  could not cancel %s order %s: %s" % (sym, o["id"], e))
+        time.sleep(1)
+        o = api.close_position(sym)
+        log("FLAT %s %s shares (%s), order %s" % (sym, held[sym].get("qty"), why, o.get("id")))
+
+
+_NEWS_KEYWORDS = []
+
+
+def headline_tags(it):
+    """Skip tags for one news item. Yahoo headlines are judged on the headline
+    alone: their summaries are often a recycled newsletter teaser about another
+    company (on 2026-11-23 one "Reported SEC Probe" blurb tagged every story
+    "legal"). SEC filings keep the tags trader-news gave them."""
+    tags = set(it.get("tags") or [])
+    if it.get("kind") != "headline":
+        return tags
+    if not _NEWS_KEYWORDS:
+        try:
+            import importlib.util
+            spec = importlib.util.spec_from_file_location(
+                "trader_news", os.path.join(PACK, "trader-news", "news.py"))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _NEWS_KEYWORDS.extend(mod.KEYWORDS)
+        except Exception:
+            return tags                      # cannot load the rules: keep the stricter tags
+    import re
+    title = it.get("title") or ""
+    return {label for label, rx in _NEWS_KEYWORDS if re.search(rx, title, re.I)}
+
+
+def vet(sym, auto, cfg):
+    """news -> entry -> exit -> time machine. Returns (ok, reason)."""
+    code, out = step("trader-news/news.py", "--tickers", sym, "--hours", auto["news_hours"],
+                     "--json", "--dry-run")
+    if code == 0 and out.strip():
+        try:
+            news = json.loads(out)
+        except ValueError:
+            news = {}
+        bad = set(auto["skip_news_tags"])
+        for it in news.get("items", []):
+            hit = bad & headline_tags(it)
+            if hit:
+                return False, "news: %s (%s)" % (it.get("title", "")[:70], ", ".join(sorted(hit)))
+        for m in news.get("moves", []):
+            if abs(float(m.get("pct") or 0)) >= float(auto["skip_if_moved_pct"]):
+                return False, "already moved %.1f%% today" % m["pct"]
+    else:
+        return False, "news check failed"
+
+    code, out = step("trader-entry/entry.py", "check", sym, "--setup", "orb", "--write", "--json")
+    try:
+        entry = json.loads(out)
+    except ValueError:
+        return False, "entry check failed"
+    if entry.get("status") != "triggered":
+        return False, "entry: %s" % (entry.get("reason") or entry.get("status"))
+
+    code, _ = step("trader-exit/exit.py", "plan", "--stop", auto["stop"], "--target", auto["target"], "--write")
+    if code != 0:
+        return False, "exit plan failed"
+
+    code, _ = step("trader-timemachine/timemachine.py", "run", "--replays", auto["replays"], "--write",
+                   timeout=600)
+    tm = read_json("trader/timemachine.json")
+    if code != 0 or not tm:
+        return False, "time machine failed"
+    sim = float(tm["mc"].get("avg_R") or 0)
+    hist = tm.get("history") or {}
+    if sim < float(auto["min_sim_avg_R"]):
+        return False, "time machine: simulated avg %.2fR below %.2fR" % (sim, auto["min_sim_avg_R"])
+    if int(hist.get("triggered") or 0) < int(auto["min_history_trades"]):
+        return False, "time machine: only %s past triggers" % hist.get("triggered")
+    if float(hist.get("avg_R") or 0) < float(auto["min_history_avg_R"]):
+        return False, "time machine: past avg %.2fR below %.2fR" % (hist["avg_R"], auto["min_history_avg_R"])
+    return True, "sim %.2fR, past %.2fR over %s trades" % (sim, hist.get("avg_R", 0), hist.get("triggered"))
+
+
+def place_one(api, st, dry):
+    """budget -> risk -> ticket -> Alpaca. Returns True when an order went in."""
+    code, _ = step("trader-budget/size.py", "--write")
+    if code != 0:
+        return False, "budget: could not size it"
+    code, out = step("trader-risk/check.py")
+    if code != 0:
+        return False, "risk BLOCK: " + " ".join(l.strip() for l in out.splitlines() if l.strip())[:200]
+    code, out = step("trader-broker/ticket.py", "show", "--index", "1", "--json")
+    try:
+        t = json.loads(out)
+        t = t[0] if isinstance(t, list) else t
+    except (ValueError, IndexError):
+        return False, "ticket not readable"
+    if not t.get("ready"):
+        return False, "ticket: " + t.get("status", "not ready")
+    if dry:
+        return False, "DRY RUN, would place: " + t["plain"]
+    code, out = step("trader-broker/ticket.py", "approve", "--index", "1",
+                     "--reply", "yes (standing autotrade approval)")
+    if code != 0:
+        return False, "ticket approve refused: " + out.strip()[:200]
+    try:
+        o = api.place(t["tool_input"])
+    except AutoError as e:
+        step("trader-broker/ticket.py", "result", "--index", "1", "--status", "failed", "--note", str(e)[:200])
+        return False, "Alpaca rejected it: %s" % e
+    o = wait_fill(api, o["id"])
+    args = ["result", "--index", "1", "--status", "placed", "--broker-id", o["id"]]
+    if o.get("filled_qty") and float(o["filled_qty"]) > 0 and o.get("filled_avg_price"):
+        args += ["--filled-qty", o["filled_qty"], "--filled-price", o["filled_avg_price"]]
+    step("trader-broker/ticket.py", *args)
+    st["traded"].append(t["tool_input"]["symbol"])
+    return True, "%s  (Alpaca %s, %s)" % (t["plain"], o.get("status"), o["id"])
+
+
+def cycle(dry=False):
+    cfg, auto = load_config()
+    paper = bool(cfg.get("paper", True))
+    if not paper and not auto.get("live_acknowledged"):
+        raise AutoError('"paper" is false but "autotrade.live_acknowledged" is not true. '
+                        "Both are needed to trade real money.")
+    if not auto.get("enabled") and not dry:
+        raise AutoError('"autotrade.enabled" is false in %s. Set it to true, or use --dry-run.' % CONFIG)
+    api = Alpaca(paper)
+    now = ny_now()
+    today = now.strftime("%Y-%m-%d")
+    st = today_state(today)
+    acct = "PAPER" if paper else "LIVE"
+
+    clock = api.clock()
+    if not clock.get("is_open"):
+        write_json(STATE, st)
+        nxt = str(clock.get("next_open") or "")
+        if nxt[:10] and nxt[:10] != today:
+            # holiday, weekend, or started after the close: nothing to wait for today
+            return "nosession", "market closed, no session left today (next open %s)" % nxt
+        return "closed", "market closed (next open %s)" % nxt
+    sync_portfolio(api, cfg)
+    flat_at, entries_until = session_times(cfg, clock)
+
+    if os.path.exists(STOP_FILE):
+        flatten(api, st, "kill switch trader/STOP")
+        write_json(STATE, st)
+        return "stopped", "kill switch on: no new trades"
+
+    t = mins(now)
+    if t >= flat_at:
+        flatten(api, st, "flat by %s" % fmt_hhmm(flat_at))
+        write_json(STATE, st)
+        return "done", "past flat_by (%s): everything closed for today" % fmt_hhmm(flat_at)
+    if t < hhmm(cfg.get("no_entries_before", "09:45")) or t > entries_until:
+        write_json(STATE, st)
+        return "wait", "outside the entry window"
+    if len(st["traded"]) >= int(cfg.get("max_trades_per_day", 3)):
+        write_json(STATE, st)
+        return "wait", "max trades for today reached; holding until flat_by"
+
+    # the scan
+    if auto["symbols"]:
+        scan = ["orb", "--symbols", ",".join(auto["symbols"])]
+    else:
+        if not st["daily_scan"]:
+            if not os.path.exists("trader/universe.txt"):
+                step("trader-scanner/scan.py", "universe", timeout=300)
+            args = ["daily", "--out", "trader/daily.json", "--quiet"]
+            if int(auto["daily_scan_limit"]):
+                args += ["--limit", auto["daily_scan_limit"]]
+            step("trader-scanner/scan.py", *args, timeout=3600)
+            st["daily_scan"] = True
+        scan = ["orb", "--watchlist", "trader/daily.json"]
+    code, _ = step("trader-scanner/scan.py", *(scan + ["--quiet"]), timeout=1800)
+    wl = read_json("trader/watchlist.json", {}) or {}
+    if not str(wl.get("as_of", "")).startswith(today):
+        write_json(STATE, st)
+        return "wait", "scan did not write today's watchlist (as_of %s); not trading off an old one" % (
+            wl.get("as_of") or "missing")
+    hits = [h for h in wl.get("hits", []) if h["symbol"] not in st["traded"]
+            and h["symbol"] not in st["skipped"]]
+    if not hits:
+        write_json(STATE, st)
+        return "wait", "no new breakouts"
+
+    for h in hits[: int(auto["max_candidates_per_cycle"])]:
+        sym = h["symbol"]
+        ok, why = vet(sym, auto, cfg)
+        if not ok:
+            log("SKIP %s: %s" % (sym, why))
+            if not why.startswith("entry:"):          # entry may still trigger later
+                st["skipped"][sym] = why
+            continue
+        log("PASS %s gates: %s" % (sym, why))
+        placed, msg = place_one(api, st, dry)
+        log(("BUY  %s [%s] %s" if placed else "NO   %s [%s] %s") % (sym, acct, msg))
+        if not placed and not dry:
+            st["skipped"][sym] = msg
+        write_json(STATE, st)
+        if placed:
+            return "traded", msg
+    write_json(STATE, st)
+    return "wait", "nothing cleared every gate this cycle"
+
+
+# ---------------------------------------------------------------- commands
+
+def cmd_run(a):
+    while True:
+        try:
+            status, msg = cycle(dry=a.dry_run)
+            log("cycle: %s" % msg)
+        except AutoError as e:
+            log("ERROR: %s" % e)
+            status = "error"
+            if not a.loop or "enabled" in str(e) or "live_acknowledged" in str(e) or "ALPACA_" in str(e):
+                return 1
+        except Exception as e:
+            # Never let one unexpected error (network blip, bad data) kill the loop.
+            log("ERROR (unexpected): %s: %s" % (type(e).__name__, e))
+            log("  " + traceback.format_exc().strip().splitlines()[-2].strip())
+            status = "error"
+            if not a.loop:
+                return 1
+        if status in ("done", "nosession") and not a.dry_run:
+            write_pnl()
+        if not a.loop or status in ("done", "nosession"):
+            return 0
+        if status == "closed":
+            time.sleep(300)
+        else:
+            time.sleep(int(load_config()[1]["loop_every_seconds"]))
+
+
+def write_pnl():
+    """Refresh trader/pnl.html after the session. Never fails the run."""
+    script = os.path.join(HERE, "pnl.py")
+    if not os.path.exists(script):
+        return
+    try:
+        subprocess.run([PY, script], timeout=120)
+    except Exception as e:
+        log("pnl report not refreshed: %s" % e)
+
+
+def cmd_check(a):
+    cfg, auto = load_config()
+    paper = bool(cfg.get("paper", True))
+    print("account:  %s" % ("PAPER" if paper else "LIVE, REAL MONEY"))
+    print("enabled:  %s   live_acknowledged: %s" % (auto["enabled"], auto["live_acknowledged"]))
+    print("limits:   $%s budget, $%s max loss a trade, $%s a day, %s trades a day, flat by %s" % (
+        cfg.get("budget"), cfg.get("max_loss_per_trade_usd"), cfg.get("max_daily_loss_usd"),
+        cfg.get("max_trades_per_day"), cfg.get("flat_by", "15:55")))
+    print("kill switch: %s" % ("ON (trader/STOP exists)" if os.path.exists(STOP_FILE) else "off"))
+    api = Alpaca(paper)
+    acct = api.account()
+    print("alpaca:   %s, cash $%s, status %s" % (acct.get("account_number"), acct.get("cash"), acct.get("status")))
+    c = api.clock()
+    print("market:   %s (next open %s, next close %s)" % ("OPEN" if c.get("is_open") else "closed",
+                                                         c.get("next_open"), c.get("next_close")))
+    fa, eu = session_times(cfg, c)
+    print("session:  entries %s-%s, flat by %s (fitted to that close)" % (
+        cfg.get("no_entries_before", "09:45"), fmt_hhmm(eu), fmt_hhmm(fa)))
+    print("New York: %s" % ny_now().strftime("%Y-%m-%d %H:%M"))
+    return 0
+
+
+def cmd_flatten(a):
+    cfg, _ = load_config()
+    api = Alpaca(bool(cfg.get("paper", True)))
+    st = today_state(ny_now().strftime("%Y-%m-%d"))
+    flatten(api, st, "by hand")
+    return 0
+
+
+def cmd_log(a):
+    day = ny_now().strftime("%Y-%m-%d")
+    try:
+        with open(LOG, encoding="utf-8") as f:
+            for line in f:
+                if line.startswith(day) or a.all:
+                    print(line.rstrip())
+    except OSError:
+        print("no log yet")
+    return 0
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    p = sub.add_parser("run")
+    p.add_argument("--loop", action="store_true", help="keep going until flat_by")
+    p.add_argument("--dry-run", action="store_true", help="every gate, but place nothing")
+    p.add_argument("--project", default=".", help="the folder that holds trader/")
+    p = sub.add_parser("check")
+    p.add_argument("--project", default=".")
+    p = sub.add_parser("flatten")
+    p.add_argument("--project", default=".")
+    p = sub.add_parser("log")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--project", default=".")
+    a = ap.parse_args(argv)
+    os.chdir(a.project)
+    try:
+        return {"run": cmd_run, "check": cmd_check, "flatten": cmd_flatten, "log": cmd_log}[a.cmd](a)
+    except AutoError as e:
+        print("ERROR: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

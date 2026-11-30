@@ -1,0 +1,147 @@
+{
+ "date": "2026-11-19",
+ "gate": {
+  "open": false,
+  "why": "QQQ prior close 659.51 vs 20d avg 686.33; 9:45 close 674.07"
+ },
+ "morning_signals": [
+  {
+   "symbol": "AMD",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 554.47,
+   "stop": 537.09,
+   "target": 580.55
+  },
+  {
+   "symbol": "MSFT",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 525.35,
+   "stop": 518.42,
+   "target": 535.74
+  },
+  {
+   "symbol": "MU",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 6,
+   "time": "10:05 AM",
+   "entry": 756.6,
+   "stop": 731.25,
+   "target": 794.62
+  },
+  {
+   "symbol": "SMCI",
+   "gated_out": true,
+   "recorded_at": "10:35",
+   "bar": 3,
+   "time": "9:50 AM",
+   "entry": 25.8,
+   "stop": 25.1,
+   "target": 26.84
+  }
+ ],
+ "results": [
+  {
+   "date": "2026-11-19",
+   "rule": "v3",
+   "symbol": "AMD",
+   "time": "9:50 AM",
+   "entry": 554.47,
+   "stop": 537.09,
+   "target": 580.55,
+   "outcome": "stop",
+   "R": -1.016,
+   "taken": false
+  },
+  {
+   "date": "2026-11-19",
+   "rule": "base",
+   "symbol": "AMD",
+   "time": "9:50 AM",
+   "entry": 554.47,
+   "stop": 544.55,
+   "target": 574.33,
+   "outcome": "stop",
+   "R": -1.028,
+   "taken": true
+  },
+  {
+   "date": "2026-11-19",
+   "rule": "v3",
+   "symbol": "MSFT",
+   "time": "9:50 AM",
+   "entry": 525.35,
+   "stop": 518.42,
+   "target": 535.74,
+   "outcome": "stop",
+   "R": -1.038,
+   "taken": false
+  },
+  {
+   "date": "2026-11-19",
+   "rule": "base",
+   "symbol": "MSFT",
+   "time": "9:50 AM",
+   "entry": 525.35,
+   "stop": 521.6,
+   "target": 532.84,
+   "outcome": "stop",
+   "R": -1.07,
+   "taken": true
+  },
+  {
+   "date": "2026-11-19",
+   "rule": "v3",
+   "symbol": "MU",
+   "time": "10:05 AM",
+   "entry": 756.6,
+   "stop": 731.25,
+   "target": 794.62,
+   "outcome": "stop",
+   "R": -1.015,
+   "taken": false
+  },
+  {
+   "date": "2026-11-19",
+   "rule": "base",
+   "symbol": "MU",
+   "time": "10:05 AM",
+   "entry": 756.6,
+   "stop": 742.38,
+   "target": 785.05,
+   "outcome": "stop",
+   "R": -1.027,
+   "taken": true
+  },
+  {
+   "date": "2026-11-19",
+   "rule": "v3",
+   "symbol": "SMCI",
+   "time": "9:50 AM",
+   "entry": 25.8,
+   "stop": 25.1,
+   "target": 26.84,
+   "outcome": "stop",
+   "R": -1.019,
+   "taken": false
+  },
+  {
+   "date": "2026-11-19",
+   "rule": "base",
+   "symbol": "SMCI",
+   "time": "9:50 AM",
+   "entry": 25.8,
+   "stop": 25.34,
+   "target": 26.7,
+   "outcome": "stop",
+   "R": -1.029,
+   "taken": true
+  }
+ ]
+}
