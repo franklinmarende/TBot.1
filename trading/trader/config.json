@@ -51,6 +51,10 @@
     "min_sim_avg_R": 0.05,
     "min_history_avg_R": 0.05,
     "min_history_trades": 20,
+    "mc_exit_search": true,
+    "mc_stops": ["or-low", "or-mid"],
+    "mc_targets": ["1R", "1.5R", "2R"],
+    "min_sim_p_target": 0.0,
     "loop_every_seconds": 60
   }
 }

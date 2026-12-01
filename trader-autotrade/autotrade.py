@@ -36,6 +36,7 @@ import datetime
 import http.client
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -67,6 +68,10 @@ DEFAULTS = {
     "min_sim_avg_R": 0.0,           # time machine: simulated average result, in R
     "min_history_avg_R": 0.0,       # time machine: the same rule on past sessions
     "min_history_trades": 10,       # need at least this many past triggers to trust it
+    "mc_exit_search": True,         # Monte Carlo picks the stop/target from the grid below
+    "mc_stops": ["or-low", "or-mid"],
+    "mc_targets": ["1R", "1.5R", "2R"],
+    "min_sim_p_target": 0.0,        # Monte Carlo: min share of runs that reach the target
     "loop_every_seconds": 60,
 }
 
@@ -352,24 +357,68 @@ def vet(sym, auto, cfg):
     if entry.get("status") != "triggered":
         return False, "entry: %s" % (entry.get("reason") or entry.get("status"))
 
-    code, _ = step("trader-exit/exit.py", "plan", "--stop", auto["stop"], "--target", auto["target"], "--write")
-    if code != 0:
-        return False, "exit plan failed"
-
-    code, _ = step("trader-timemachine/timemachine.py", "run", "--replays", auto["replays"], "--write",
-                   timeout=600)
-    tm = read_json("trader/timemachine.json")
-    if code != 0 or not tm:
-        return False, "time machine failed"
+    pick = mc_pick_exit(sym, auto)
+    if isinstance(pick, str):
+        return False, pick
+    tm, label = pick
     sim = float(tm["mc"].get("avg_R") or 0)
+    p_tgt = float(tm["mc"].get("p_target") or 0)
     hist = tm.get("history") or {}
     if sim < float(auto["min_sim_avg_R"]):
-        return False, "time machine: simulated avg %.2fR below %.2fR" % (sim, auto["min_sim_avg_R"])
+        return False, "time machine: simulated avg %.2fR below %.2fR (best exit %s)" % (
+            sim, auto["min_sim_avg_R"], label)
+    if p_tgt < float(auto.get("min_sim_p_target") or 0):
+        return False, "time machine: target hit in %.0f%% of runs, below %.0f%% (best exit %s)" % (
+            p_tgt * 100, float(auto["min_sim_p_target"]) * 100, label)
     if int(hist.get("triggered") or 0) < int(auto["min_history_trades"]):
         return False, "time machine: only %s past triggers" % hist.get("triggered")
     if float(hist.get("avg_R") or 0) < float(auto["min_history_avg_R"]):
         return False, "time machine: past avg %.2fR below %.2fR" % (hist["avg_R"], auto["min_history_avg_R"])
-    return True, "sim %.2fR, past %.2fR over %s trades" % (sim, hist.get("avg_R", 0), hist.get("triggered"))
+    return True, "exit %s: sim %.2fR (target %.0f%%), past %.2fR over %s trades" % (
+        label, sim, p_tgt * 100, hist.get("avg_R", 0), hist.get("triggered"))
+
+
+def mc_pick_exit(sym, auto):
+    """Monte Carlo exit search. Plans every stop x target in the grid, replays each
+    one in the time machine (same seed, so they face the same simulated days) and
+    keeps the plan with the best simulated average R among those whose past
+    sessions also clear the history gates. The winner becomes trader/plan.json
+    and trader/timemachine.json, so budget and risk size the chosen exit.
+    Returns (timemachine result, "stop/target") or a reason string."""
+    if auto.get("mc_exit_search", True):
+        stops = auto.get("mc_stops") or ["or-low", "or-mid"]
+        targets = auto.get("mc_targets") or ["1R", "1.5R", "2R"]
+    else:
+        stops, targets = [auto["stop"]], [auto["target"]]
+    os.makedirs("trader/mc", exist_ok=True)
+    runs = []
+    for s in stops:
+        for t in targets:
+            tag = "%s_%s" % (s, t)
+            plan_p, tm_p = "trader/mc/plan_%s.json" % tag, "trader/mc/tm_%s.json" % tag
+            for p in (plan_p, tm_p):
+                if os.path.exists(p):
+                    os.remove(p)
+            code, _ = step("trader-exit/exit.py", "plan", "--stop", s, "--target", t, "--write", plan_p)
+            if code != 0 or not os.path.exists(plan_p):
+                continue                      # e.g. stop too tight for this rule
+            code, _ = step("trader-timemachine/timemachine.py", "run", "--plan", plan_p,
+                           "--replays", auto["replays"], "--write", tm_p, timeout=600)
+            tm = read_json(tm_p)
+            if code != 0 or not tm or not tm.get("mc"):
+                continue
+            runs.append((s + "/" + t, plan_p, tm_p, tm))
+    if not runs:
+        return "exit plan / time machine failed for every stop and target"
+    hist_ok = [r for r in runs
+               if int((r[3].get("history") or {}).get("triggered") or 0) >= int(auto["min_history_trades"])
+               and float((r[3].get("history") or {}).get("avg_R") or 0) >= float(auto["min_history_avg_R"])]
+    best = max(hist_ok or runs, key=lambda r: float(r[3]["mc"].get("avg_R") or 0))
+    log("  %s monte carlo exits: %s -> %s" % (sym, ", ".join(
+        "%s %+.2fR" % (r[0], float(r[3]["mc"].get("avg_R") or 0)) for r in runs), best[0]))
+    shutil.copyfile(best[1], "trader/plan.json")
+    shutil.copyfile(best[2], "trader/timemachine.json")
+    return best[3], best[0]
 
 
 def place_one(api, st, dry):
@@ -497,7 +546,49 @@ def cycle(dry=False):
 
 # ---------------------------------------------------------------- commands
 
+LOCK = "trader/state/autotrade.lock"
+_lock_handle = None
+
+
+def single_instance():
+    """Hold an OS file lock for the life of this process, so a second autopilot
+    (a scheduled restart, or a window opened by hand) cannot trade alongside
+    this one. The OS drops the lock when the process ends, however it ends."""
+    global _lock_handle
+    os.makedirs(os.path.dirname(LOCK), exist_ok=True)
+    f = open(LOCK, "a+")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return False
+    _lock_handle = f
+    return True
+
+
+def keep_awake():
+    """Windows: stop the PC sleeping while the loop runs (released on exit)."""
+    if os.name != "nt":
+        return
+    try:
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | 0x00000001)  # CONTINUOUS | SYSTEM_REQUIRED
+    except Exception:
+        pass
+
+
 def cmd_run(a):
+    if a.loop and not a.dry_run:
+        if not single_instance():
+            log("another autopilot is already running (%s is locked); this one exits" % LOCK)
+            return 0
+        keep_awake()
     while True:
         try:
             status, msg = cycle(dry=a.dry_run)
@@ -521,7 +612,11 @@ def cmd_run(a):
         if status == "closed":
             time.sleep(300)
         else:
-            time.sleep(int(load_config()[1]["loop_every_seconds"]))
+            try:
+                every = int(load_config()[1]["loop_every_seconds"])
+            except Exception:                    # config mid-edit: keep looping
+                every = 60
+            time.sleep(every)
 
 
 def write_pnl():
