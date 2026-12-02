@@ -1,0 +1,647 @@
+"""Options bots: adapted versions of Alpaca's options-wheel and gamma-scalping examples.
+
+  https://github.com/alpacahq/options-wheel     (Apache-2.0)
+  https://github.com/alpacahq/gamma-scalping    (MIT)
+
+Both run beside the day-trading autopilot, never inside it: they hold positions for days or weeks
+and trade options, which the autopilot's risk check blocks.
+
+MODES (config "mode"):
+  shadow  (default)  Places NO orders. Reads live Alpaca quotes and keeps a simulated portfolio:
+                     it buys at the ask and sells at the bid, and settles expiries and assignments
+                     itself. Safe to run on any keys, because only GET requests are made.
+  paper              Real orders on a SEPARATE Alpaca paper account. It needs ALPACA_OPTIONS_API_KEY
+                     and ALPACA_OPTIONS_SECRET_KEY. It refuses to run unless that account is a paper
+                     account (number starts "PA") and is not one of "forbid_accounts" (the
+                     autopilot's account).
+
+Changes from the originals:
+  wheel  - applies the 7-21 day expiry window the original defines but never uses; uses one
+           consistent yield formula; skips wide quotes; takes profit at 50% of the premium; stops
+           out when the option costs 3x the premium; sells at the bid, not with a market order;
+           sizes to its own budget.
+  gamma  - adds the exit the original lacks: take profit, a max loss, and closing at 7 days to
+           expiry. Caps the premium; hedges at most once a minute within a share band; computes
+           greeks from Black-Scholes, because the free options feed has none.
+  both   - kill switch file options/STOP; a log; per-bot state; never prints keys.
+
+    python options_bots.py run --loop    # every minute in market hours (wheel every 30 min)
+    python options_bots.py once          # one cycle of both bots
+    python options_bots.py status        # positions and P&L
+    (run from the trading folder, or pass --project)
+"""
+import argparse, datetime, json, math, os, sys, time, urllib.error, urllib.parse, urllib.request
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+TRADE_PAPER = "https://paper-api.alpaca.markets"
+DATA = "https://data.alpaca.markets"
+CONFIG = "options/config.json"
+STATE_DIR = "options/state"
+LOG = "options/state/options.log"
+STOP_FILE = "options/STOP"
+R_FREE = 0.04
+
+DEFAULTS = {
+    "mode": "shadow",
+    "forbid_accounts": ["PA3ZEPONQ"],
+    "loop_every_seconds": 60,
+    "wheel": {
+        "enabled": True,
+        "symbols": ["F", "SOFI", "BAC", "INTC", "T", "PFE", "KO", "CSCO", "NU", "HOOD", "UBER", "WFC"],
+        "budget_usd": 20000, "delta_min": 0.15, "delta_max": 0.30, "dte_min": 7, "dte_max": 21,
+        "open_interest_min": 100, "yield_min": 0.04, "yield_max": 1.0, "score_min": 0.05,
+        "max_spread_pct": 25, "take_profit_pct": 50, "stop_loss_multiple": 3.0, "run_every_minutes": 30,
+    },
+    "gamma": {
+        "enabled": True, "underlying": "SPY", "dte_min": 30, "dte_max": 60, "open_interest_min": 100,
+        "max_premium_usd": 4000, "max_loss_usd": 600, "take_profit_pct": 25, "exit_dte": 7,
+        "theta_weight": 1.0, "hedge_band_shares": 20, "hedge_min_seconds": 60, "max_hedge_shares": 300,
+    },
+}
+
+
+class BotError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- small helpers
+def ny_now():
+    """New York time without tzdata: US DST = second Sunday of March to first Sunday of November."""
+    utc = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None)
+    y = utc.year
+    mar = datetime.datetime(y, 3, 8 + (6 - datetime.date(y, 3, 8).weekday()) % 7, 7)
+    nov = datetime.datetime(y, 11, 1 + (6 - datetime.date(y, 11, 1).weekday()) % 7, 6)
+    return utc - datetime.timedelta(hours=4 if mar <= utc < nov else 5)
+
+
+def log(msg):
+    line = "%s  %s" % (ny_now().strftime("%Y-%m-%d %H:%M:%S ET"), msg)
+    print(line, flush=True)
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def read_json(path, default=None):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def write_json(path, obj):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(obj, f, indent=1)
+    os.replace(tmp, path)
+
+
+def load_config():
+    cfg = json.loads(json.dumps(DEFAULTS))
+    user = read_json(CONFIG, {}) or {}
+    for k, v in user.items():
+        if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+            cfg[k].update(v)
+        else:
+            cfg[k] = v
+    return cfg
+
+
+def parse_occ(sym):
+    """'F261211P00005000' -> ('F', date(2026,12,11), 'put', 5.0)"""
+    root, rest = sym[:-15], sym[-15:]
+    exp = datetime.date(2000 + int(rest[:2]), int(rest[2:4]), int(rest[4:6]))
+    return root, exp, "call" if rest[6] == "C" else "put", int(rest[7:]) / 1000.0
+
+
+# ---------------------------------------------------------------- Black-Scholes
+def _ncdf(x):
+    return 0.5 * (1 + math.erf(x / math.sqrt(2)))
+
+
+def _npdf(x):
+    return math.exp(-x * x / 2) / math.sqrt(2 * math.pi)
+
+
+def bs(S, K, T, sigma, kind, r=R_FREE):
+    """price, delta, gamma, theta (per day) of a European option."""
+    T = max(T, 1e-6)
+    sigma = max(sigma, 1e-4)
+    d1 = (math.log(S / K) + (r + sigma * sigma / 2) * T) / (sigma * math.sqrt(T))
+    d2 = d1 - sigma * math.sqrt(T)
+    if kind == "call":
+        price = S * _ncdf(d1) - K * math.exp(-r * T) * _ncdf(d2)
+        delta = _ncdf(d1)
+        theta = -S * _npdf(d1) * sigma / (2 * math.sqrt(T)) - r * K * math.exp(-r * T) * _ncdf(d2)
+    else:
+        price = K * math.exp(-r * T) * _ncdf(-d2) - S * _ncdf(-d1)
+        delta = _ncdf(d1) - 1
+        theta = -S * _npdf(d1) * sigma / (2 * math.sqrt(T)) + r * K * math.exp(-r * T) * _ncdf(-d2)
+    gamma = _npdf(d1) / (S * sigma * math.sqrt(T))
+    return price, delta, gamma, theta / 365.0
+
+
+def implied_vol(price, S, K, T, kind):
+    intrinsic = max(0.0, S - K) if kind == "call" else max(0.0, K - S)
+    if price <= intrinsic + 1e-4:
+        return 0.05
+    lo, hi = 0.01, 5.0
+    for _ in range(80):
+        mid = (lo + hi) / 2
+        if bs(S, K, T, mid, kind)[0] > price:
+            hi = mid
+        else:
+            lo = mid
+    return (lo + hi) / 2
+
+
+def greeks(q, S, today):
+    """Adds iv/delta/gamma/theta to a quote dict {symbol, bid, ask, strike, exp, kind}."""
+    T = max((q["exp"] - today).days, 0.5) / 365.0
+    mid = (q["bid"] + q["ask"]) / 2 if q["bid"] > 0 else q["ask"] / 2
+    iv = implied_vol(mid, S, q["strike"], T, q["kind"])
+    _, d, g, th = bs(S, q["strike"], T, iv, q["kind"])
+    q.update(iv=iv, delta=d, gamma=g, theta=th, dte=(q["exp"] - today).days, mid=mid)
+    return q
+
+
+# ---------------------------------------------------------------- Alpaca (GET-only market data)
+class Http:
+    def __init__(self, key, secret):
+        self.key, self.secret = key, secret
+
+    def call(self, method, url, body=None):
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(url, data=data, method=method, headers={
+            "APCA-API-KEY-ID": self.key, "APCA-API-SECRET-KEY": self.secret,
+            "Content-Type": "application/json", "Accept": "application/json"})
+        tries = 3 if method == "GET" else 1
+        for i in range(tries):
+            try:
+                with urllib.request.urlopen(req, timeout=20) as r:
+                    raw = r.read()
+                    return json.loads(raw) if raw else {}
+            except urllib.error.HTTPError as e:
+                msg = e.read().decode("utf-8", "replace")[:300]
+                if (e.code >= 500 or e.code == 429) and i + 1 < tries:
+                    time.sleep(2 * (i + 1))
+                    continue
+                raise BotError("Alpaca %s %s -> %s %s" % (method, url.split("?")[0], e.code, msg))
+            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError) as e:
+                if i + 1 < tries:
+                    time.sleep(2 * (i + 1))
+                    continue
+                raise BotError("cannot reach Alpaca (%s %s): %s" % (method, url.split("?")[0], e))
+
+
+class Market:
+    """Read-only: clock, stock prices, option chains with quotes."""
+
+    def __init__(self, http):
+        self.http = http
+
+    def clock(self):
+        return self.http.call("GET", TRADE_PAPER + "/v2/clock")
+
+    def price(self, sym):
+        t = self.http.call("GET", DATA + "/v2/stocks/%s/trades/latest?feed=iex" % sym)
+        return float(t["trade"]["p"])
+
+    def chain(self, underlying, kind, dte_min, dte_max, today):
+        q = {"underlying_symbols": underlying, "type": kind, "limit": 1000,
+             "expiration_date_gte": (today + datetime.timedelta(dte_min)).isoformat(),
+             "expiration_date_lte": (today + datetime.timedelta(dte_max)).isoformat()}
+        contracts, token = {}, None
+        while True:
+            url = TRADE_PAPER + "/v2/options/contracts?" + urllib.parse.urlencode(dict(q, **({"page_token": token} if token else {})))
+            r = self.http.call("GET", url)
+            for c in r.get("option_contracts") or []:
+                contracts[c["symbol"]] = int(float(c.get("open_interest") or 0))
+            token = r.get("next_page_token")
+            if not token:
+                break
+        return self.quotes(underlying, kind, q["expiration_date_gte"], q["expiration_date_lte"], contracts)
+
+    def quotes(self, underlying, kind, gte, lte, oi):
+        out, token = [], None
+        while True:
+            p = {"feed": "indicative", "type": kind, "limit": 1000,
+                 "expiration_date_gte": gte, "expiration_date_lte": lte}
+            if token:
+                p["page_token"] = token
+            r = self.http.call("GET", DATA + "/v1beta1/options/snapshots/%s?%s" % (underlying, urllib.parse.urlencode(p)))
+            for sym, s in (r.get("snapshots") or {}).items():
+                lq = s.get("latestQuote") or {}
+                _, exp, k, strike = parse_occ(sym)
+                out.append(dict(symbol=sym, bid=float(lq.get("bp") or 0), ask=float(lq.get("ap") or 0),
+                                strike=strike, exp=exp, kind=k, oi=oi.get(sym, 0)))
+            token = r.get("next_page_token")
+            if not token:
+                break
+        return out
+
+    def option_quote(self, sym):
+        r = self.http.call("GET", DATA + "/v1beta1/options/snapshots?feed=indicative&symbols=%s" % sym)
+        lq = ((r.get("snapshots") or {}).get(sym) or {}).get("latestQuote") or {}
+        return float(lq.get("bp") or 0), float(lq.get("ap") or 0)
+
+
+# ---------------------------------------------------------------- brokers
+class ShadowBroker:
+    """Simulated fills: buy at the ask, sell at the bid. state = {cash, positions, fills, realized}."""
+    name = "shadow"
+
+    def __init__(self, st):
+        self.st = st
+        st.setdefault("positions", {})
+        st.setdefault("fills", [])
+        st.setdefault("realized", 0.0)
+
+    def positions(self):
+        return self.st["positions"]
+
+    def trade(self, sym, qty, price, note, mult=1):
+        """qty > 0 buys, < 0 sells. mult=100 for options. Returns the fill price."""
+        pos = self.st["positions"].get(sym, {"qty": 0, "avg": 0.0, "mult": mult})
+        q0, avg = pos["qty"], pos["avg"]
+        if q0 == 0 or (q0 > 0) == (qty > 0):                  # opening or adding
+            new = q0 + qty
+            pos["avg"] = (avg * abs(q0) + price * abs(qty)) / abs(new)
+            pos["qty"] = new
+        else:                                                 # reducing / closing / flipping
+            closing = min(abs(qty), abs(q0)) * (1 if q0 > 0 else -1)
+            self.st["realized"] += (price - avg) * closing * mult
+            new = q0 + qty
+            if new == 0:
+                pos = None
+            elif (new > 0) != (q0 > 0):
+                pos = {"qty": new, "avg": price, "mult": mult}
+            else:
+                pos["qty"] = new
+        if pos is None:
+            self.st["positions"].pop(sym, None)
+        else:
+            pos["mult"] = mult
+            self.st["positions"][sym] = pos
+        self.st["fills"].append(dict(t=ny_now().strftime("%Y-%m-%d %H:%M"), sym=sym, qty=qty, price=round(price, 4), note=note))
+        return price
+
+
+class PaperBroker:
+    """Real orders on a SEPARATE paper account, through marketable limit orders."""
+    name = "paper"
+
+    def __init__(self, http, cfg):
+        self.http = http
+        acct = http.call("GET", TRADE_PAPER + "/v2/account")
+        num = str(acct.get("account_number") or "")
+        if not num.startswith("PA"):
+            raise BotError("refusing: account %s is not a paper account" % num)
+        if num in cfg.get("forbid_accounts", []):
+            raise BotError("refusing: %s is the autopilot's account; the options bots need their own paper account" % num)
+        self.n = 0
+
+    def positions(self):
+        out = {}
+        for p in self.http.call("GET", TRADE_PAPER + "/v2/positions"):
+            mult = 100 if p.get("asset_class") == "us_option" else 1
+            out[p["symbol"]] = {"qty": int(float(p["qty"])), "avg": float(p["avg_entry_price"]), "mult": mult}
+        return out
+
+    def trade(self, sym, qty, price, note, mult=1):
+        self.n += 1
+        body = {"symbol": sym, "qty": str(abs(qty)), "side": "buy" if qty > 0 else "sell", "type": "limit",
+                "limit_price": "%.2f" % price, "time_in_force": "day",
+                "client_order_id": "ob-%s-%s-%d" % (sym, ny_now().strftime("%Y%m%d%H%M%S"), self.n)}
+        o = self.http.call("POST", TRADE_PAPER + "/v2/orders", body)
+        log("  order %s %s %s @ %.2f (%s): %s" % (body["side"], abs(qty), sym, price, note, o.get("status")))
+        return price
+
+
+# ---------------------------------------------------------------- wheel
+def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
+    """One turn of the wheel. Returns a list of action strings."""
+    acts = []
+    pos = broker.positions()
+    opts = {s: p for s, p in pos.items() if p.get("mult") == 100}
+    stocks = {s: p for s, p in pos.items() if p.get("mult", 1) == 1}
+    meta = st.setdefault("premiums", {})                       # option symbol -> premium received
+
+    # 1. settle what expired (shadow only: Alpaca does this itself in paper mode)
+    if broker.name == "shadow":
+        for sym, p in list(opts.items()):
+            root, exp, kind, k = parse_occ(sym)
+            if exp < today or (exp == today and after_close):
+                S = mkt.price(root)
+                itm = (S < k) if kind == "put" else (S > k)
+                if itm and p["qty"] < 0:
+                    shares = 100 * -p["qty"]
+                    broker.trade(sym, -p["qty"], 0.0, "expired ITM", mult=100)
+                    broker.trade(root, shares if kind == "put" else -shares, k, "assigned" if kind == "put" else "called away")
+                    acts.append("%s %s at %.2f (%s)" % ("ASSIGNED" if kind == "put" else "CALLED AWAY", root, k, sym))
+                else:
+                    broker.trade(sym, -p["qty"], 0.0, "expired worthless", mult=100)
+                    acts.append("EXPIRED worthless %s, kept $%.2f" % (sym, meta.get(sym, 0) * 100))
+                meta.pop(sym, None)
+        pos = broker.positions()
+        opts = {s: p for s, p in pos.items() if p.get("mult") == 100}
+        stocks = {s: p for s, p in pos.items() if p.get("mult", 1) == 1}
+    if after_close:
+        return acts
+
+    # 2. manage open short options: take profit / stop loss
+    for sym, p in list(opts.items()):
+        if p["qty"] >= 0:
+            continue
+        prem = meta.get(sym, p["avg"])
+        bid, ask = mkt.option_quote(sym)
+        if ask <= 0:
+            continue
+        if ask <= prem * (1 - w["take_profit_pct"] / 100.0):
+            broker.trade(sym, -p["qty"], ask, "take profit", mult=100)
+            acts.append("TAKE PROFIT %s: sold %.2f, bought back %.2f" % (sym, prem, ask))
+            meta.pop(sym, None)
+        elif ask >= prem * w["stop_loss_multiple"]:
+            broker.trade(sym, -p["qty"], ask, "stop loss", mult=100)
+            acts.append("STOP LOSS %s: sold %.2f, bought back %.2f" % (sym, prem, ask))
+            meta.pop(sym, None)
+    opts = {s: p for s, p in broker.positions().items() if p.get("mult") == 100}
+
+    # 3. covered calls on assigned stock
+    for root, p in stocks.items():
+        if p["qty"] < 100 or any(parse_occ(s)[0] == root and parse_occ(s)[2] == "call" for s in opts):
+            continue
+        S = mkt.price(root)
+        best = pick(mkt.chain(root, "call", w["dte_min"], w["dte_max"], today), S, w, today, min_strike=p["avg"])
+        if best:
+            n = p["qty"] // 100
+            broker.trade(best["symbol"], -n, best["bid"], "covered call", mult=100)
+            meta[best["symbol"]] = best["bid"]
+            acts.append("SELL CALL %s x%d @ %.2f (delta %.2f, %dd)" % (best["symbol"], n, best["bid"], best["delta"], best["dte"]))
+
+    # 4. cash-secured puts within the budget (no new entries in the last 30 minutes)
+    if now_m > close_m - 30:
+        return acts
+    used = sum(parse_occ(s)[3] * 100 * -p["qty"] for s, p in opts.items() if p["qty"] < 0 and parse_occ(s)[2] == "put")
+    used += sum(p["avg"] * p["qty"] for p in stocks.values() if p["qty"] > 0)
+    room = w["budget_usd"] - used
+    busy = {parse_occ(s)[0] for s in opts} | set(stocks)
+    cands = []
+    for root in w["symbols"]:
+        if root in busy:
+            continue
+        try:
+            S = mkt.price(root)
+            if S * 100 > room:
+                continue
+            best = pick(mkt.chain(root, "put", w["dte_min"], w["dte_max"], today), S, w, today)
+        except BotError as e:
+            acts.append("skip %s: %s" % (root, e))
+            continue
+        if best:
+            cands.append(best)
+    for c in sorted(cands, key=lambda c: -c["score"]):
+        need = c["strike"] * 100
+        if need > room:
+            continue
+        broker.trade(c["symbol"], -1, c["bid"], "cash-secured put", mult=100)
+        meta[c["symbol"]] = c["bid"]
+        room -= need
+        acts.append("SELL PUT %s @ %.2f (delta %.2f, %dd, yield %.0f%%/yr, secures $%.0f)" % (
+            c["symbol"], c["bid"], c["delta"], c["dte"], c["yield"] * 100, need))
+    return acts
+
+
+def pick(chain, S, w, today, min_strike=None):
+    """Best option by the original wheel score, after the filters."""
+    best = None
+    for q in chain:
+        if q["bid"] <= 0 or q["ask"] <= 0 or q["oi"] < w["open_interest_min"]:
+            continue
+        if min_strike is not None and q["strike"] < min_strike:
+            continue
+        mid = (q["bid"] + q["ask"]) / 2
+        if (q["ask"] - q["bid"]) / mid * 100 > w["max_spread_pct"]:
+            continue
+        greeks(q, S, today)
+        if not (w["delta_min"] < abs(q["delta"]) < w["delta_max"]):
+            continue
+        dte = max(q["dte"], 1)
+        q["yield"] = q["bid"] / q["strike"] * 365.0 / dte
+        if not (w["yield_min"] < q["yield"] < w["yield_max"]):
+            continue
+        q["score"] = (1 - abs(q["delta"])) * (250.0 / (dte + 5)) * (q["bid"] / q["strike"])
+        if q["score"] <= w["score_min"]:
+            continue
+        if best is None or q["score"] > best["score"]:
+            best = q
+    return best
+
+
+# ---------------------------------------------------------------- gamma scalping
+def gamma_cycle(mkt, broker, st, g, today, force_exit=False):
+    acts = []
+    und = g["underlying"]
+    S = mkt.price(und)
+    legs = st.get("legs")                                    # [call_sym, put_sym]
+    pos = broker.positions()
+
+    if not legs:
+        if force_exit:
+            return acts
+        calls = {(q["exp"], q["strike"]): q for q in mkt.chain(und, "call", g["dte_min"], g["dte_max"], today)}
+        puts = {(q["exp"], q["strike"]): q for q in mkt.chain(und, "put", g["dte_min"], g["dte_max"], today)}
+        best = None
+        for exp in sorted({k[0] for k in calls}):
+            strikes = [k[1] for k in calls if k[0] == exp and (exp, k[1]) in puts]
+            if not strikes:
+                continue
+            K = min(strikes, key=lambda k: abs(k - S))
+            c, p = calls[(exp, K)], puts[(exp, K)]
+            if min(c["oi"], p["oi"]) < g["open_interest_min"] or c["ask"] <= 0 or p["ask"] <= 0 or c["bid"] <= 0 or p["bid"] <= 0:
+                continue
+            cost = (c["ask"] + p["ask"]) * 100
+            if cost > g["max_premium_usd"]:
+                continue
+            greeks(c, S, today)
+            greeks(p, S, today)
+            gam = c["gamma"] + p["gamma"]
+            spread = (c["ask"] - c["bid"]) + (p["ask"] - p["bid"])
+            score = (abs(c["theta"] + p["theta"]) * g["theta_weight"] + spread * 100) / max(gam, 1e-9)
+            if best is None or score < best[0]:
+                best = (score, c, p, cost)
+        if not best:
+            acts.append("no straddle on %s under $%.0f premium" % (und, g["max_premium_usd"]))
+            return acts
+        _, c, p, cost = best
+        broker.trade(c["symbol"], 1, c["ask"], "straddle call", mult=100)
+        broker.trade(p["symbol"], 1, p["ask"], "straddle put", mult=100)
+        st.update(legs=[c["symbol"], p["symbol"]], cost=cost, opened=today.isoformat(), last_hedge=0, hedge_realized0=st.get("realized", 0.0))
+        acts.append("BUY STRADDLE %s + %s for $%.0f (K %.2f, %dd, IV %.0f%%)" % (
+            c["symbol"], p["symbol"], cost, c["strike"], c["dte"], (c["iv"] + p["iv"]) * 50))
+        return acts
+
+    # value of the straddle at the bid, plus the share hedge marked to market
+    quotes = {s: mkt.option_quote(s) for s in legs}
+    value = sum(quotes[s][0] * 100 * pos.get(s, {}).get("qty", 0) for s in legs)
+    sh = pos.get(und, {"qty": 0, "avg": 0.0})
+    hedge_mtm = (S - sh["avg"]) * sh["qty"] if sh["qty"] else 0.0
+    realized = st.get("realized", 0.0) - st.get("hedge_realized0", 0.0)
+    pnl = value - st["cost"] + hedge_mtm + realized
+    dte = (parse_occ(legs[0])[1] - today).days
+    why = None
+    if force_exit:
+        why = "kill switch"
+    elif pnl <= -g["max_loss_usd"]:
+        why = "max loss $%.0f" % g["max_loss_usd"]
+    elif pnl >= st["cost"] * g["take_profit_pct"] / 100.0:
+        why = "take profit %d%%" % g["take_profit_pct"]
+    elif dte <= g["exit_dte"]:
+        why = "%d days to expiry" % dte
+    if why:
+        for s in legs:
+            q = pos.get(s, {}).get("qty", 0)
+            if q:
+                broker.trade(s, -q, quotes[s][0], "close straddle (%s)" % why, mult=100)
+        if sh["qty"]:
+            broker.trade(und, -sh["qty"], S, "close hedge (%s)" % why)
+        acts.append("CLOSE STRADDLE (%s): P&L $%+.2f" % (why, pnl))
+        st["history"] = st.get("history", []) + [dict(closed=today.isoformat(), why=why, pnl=round(pnl, 2))]
+        st.pop("legs", None)
+        return acts
+
+    # delta hedge
+    delta = 0.0
+    for s in legs:
+        bid, ask = quotes[s]
+        _, exp, kind, K = parse_occ(s)
+        q = greeks(dict(symbol=s, bid=bid, ask=ask, strike=K, exp=exp, kind=kind), S, today)
+        delta += q["delta"] * 100 * pos.get(s, {}).get("qty", 0)
+    net = delta + sh["qty"]
+    if abs(net) > g["hedge_band_shares"] and time.time() - st.get("last_hedge", 0) >= g["hedge_min_seconds"]:
+        n = -int(round(net))
+        n = max(-g["max_hedge_shares"] - sh["qty"], min(g["max_hedge_shares"] - sh["qty"], n))
+        if n:
+            broker.trade(und, n, S, "delta hedge")
+            st["last_hedge"] = time.time()
+            acts.append("HEDGE %+d %s @ %.2f (net delta was %+.0f)" % (n, und, S, net))
+    st["last_pnl"] = round(pnl, 2)
+    return acts
+
+
+# ---------------------------------------------------------------- runner
+def make_clients(cfg):
+    okey, osec = os.environ.get("ALPACA_OPTIONS_API_KEY", ""), os.environ.get("ALPACA_OPTIONS_SECRET_KEY", "")
+    if cfg["mode"] == "paper":
+        if not (okey and osec):
+            raise BotError('mode "paper" needs ALPACA_OPTIONS_API_KEY / ALPACA_OPTIONS_SECRET_KEY for a separate paper account')
+        http = Http(okey, osec)
+        return Market(http), (lambda st: PaperBroker(http, cfg))
+    if cfg["mode"] != "shadow":
+        raise BotError('mode must be "shadow" or "paper"')
+    key = okey or os.environ.get("ALPACA_API_KEY", "")
+    sec = osec or os.environ.get("ALPACA_SECRET_KEY", "")
+    if not (key and sec):
+        raise BotError("no Alpaca keys in the environment for market data")
+    return Market(Http(key, sec)), (lambda st: ShadowBroker(st))
+
+
+def cycle(force_wheel=False):
+    cfg = load_config()
+    mkt, broker_for = make_clients(cfg)
+    clock = mkt.clock()
+    now = ny_now()
+    today = now.date()
+    now_m = now.hour * 60 + now.minute
+    close_s = str(clock.get("next_close") or "")
+    close_m = int(close_s[11:13]) * 60 + int(close_s[14:16]) if close_s[11:16] else 16 * 60
+    stop = os.path.exists(STOP_FILE)
+    out = {}
+    for name in ("wheel", "gamma"):
+        b = cfg[name]
+        if not b.get("enabled"):
+            continue
+        path = os.path.join(STATE_DIR, "%s.json" % name)
+        st = read_json(path, {}) or {}
+        broker = broker_for(st)
+        try:
+            if name == "wheel":
+                if not clock.get("is_open"):
+                    if st.get("settled") != today.isoformat() and now_m >= 16 * 60:
+                        acts = wheel_cycle(mkt, broker, st, b, today, now_m, close_m, after_close=True)
+                        st["settled"] = today.isoformat()
+                    else:
+                        acts = []
+                elif stop:
+                    acts = ["kill switch on: no new wheel trades"]
+                elif force_wheel or time.time() - st.get("last_run", 0) >= b["run_every_minutes"] * 60:
+                    acts = wheel_cycle(mkt, broker, st, b, today, now_m, close_m)
+                    st["last_run"] = time.time()
+                else:
+                    acts = []
+            else:
+                acts = gamma_cycle(mkt, broker, st, b, today, force_exit=stop) if clock.get("is_open") else []
+        except BotError as e:
+            acts = ["ERROR: %s" % e]
+        for a in acts:
+            log("%s [%s] %s" % (name.upper(), broker.name, a))
+        write_json(path, st)
+        out[name] = acts
+    return clock, out
+
+
+def cmd_run(a):
+    while True:
+        try:
+            clock, _ = cycle()
+        except BotError as e:
+            log("ERROR: %s" % e)
+            clock = {"is_open": True}
+        except Exception as e:                       # never let one bad cycle kill the loop
+            log("ERROR (unexpected): %s: %s" % (type(e).__name__, e))
+            clock = {"is_open": True}
+        if not a.loop:
+            return 0
+        now = ny_now()
+        if not clock.get("is_open") and now.hour * 60 + now.minute >= 16 * 60 + 15:
+            log("session over; options bots exit until the next run")
+            return 0
+        time.sleep(load_config()["loop_every_seconds"] if clock.get("is_open") else 300)
+
+
+def cmd_once(a):
+    cycle(force_wheel=True)
+    return 0
+
+
+def cmd_status(a):
+    cfg = load_config()
+    print("mode: %s   kill switch: %s" % (cfg["mode"], "ON" if os.path.exists(STOP_FILE) else "off"))
+    for name in ("wheel", "gamma"):
+        st = read_json(os.path.join(STATE_DIR, "%s.json" % name), {}) or {}
+        print("\n%s: realized $%.2f, %d fills" % (name, st.get("realized", 0.0), len(st.get("fills", []))))
+        for s, p in (st.get("positions") or {}).items():
+            print("  %-22s qty %+d  avg %.2f" % (s, p["qty"], p["avg"]))
+        if name == "gamma" and st.get("legs"):
+            print("  open straddle P&L (last): $%s" % st.get("last_pnl"))
+    return 0
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    p.add_argument("cmd", choices=["run", "once", "status"])
+    p.add_argument("--loop", action="store_true")
+    p.add_argument("--project", default=os.path.join(os.path.dirname(HERE), "trading"))
+    a = p.parse_args(argv)
+    os.chdir(a.project)
+    try:
+        return {"run": cmd_run, "once": cmd_once, "status": cmd_status}[a.cmd](a)
+    except BotError as e:
+        print("ERROR: %s" % e, file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,37 @@
+{
+  "mode": "shadow",
+  "forbid_accounts": ["PA3ZEPONQ"],
+  "loop_every_seconds": 60,
+  "wheel": {
+    "enabled": true,
+    "symbols": ["F", "SOFI", "BAC", "INTC", "T", "PFE", "KO", "CSCO", "NU", "HOOD", "UBER", "WFC"],
+    "budget_usd": 20000,
+    "delta_min": 0.15,
+    "delta_max": 0.30,
+    "dte_min": 7,
+    "dte_max": 21,
+    "open_interest_min": 100,
+    "yield_min": 0.04,
+    "yield_max": 1.0,
+    "score_min": 0.05,
+    "max_spread_pct": 25,
+    "take_profit_pct": 50,
+    "stop_loss_multiple": 3.0,
+    "run_every_minutes": 30
+  },
+  "gamma": {
+    "enabled": true,
+    "underlying": "SPY",
+    "dte_min": 30,
+    "dte_max": 60,
+    "open_interest_min": 100,
+    "max_premium_usd": 4000,
+    "max_loss_usd": 600,
+    "take_profit_pct": 25,
+    "exit_dte": 7,
+    "theta_weight": 1.0,
+    "hedge_band_shares": 20,
+    "hedge_min_seconds": 60,
+    "max_hedge_shares": 300
+  }
+}

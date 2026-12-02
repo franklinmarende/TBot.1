@@ -1,0 +1,201 @@
+"""Options bots (trader-options/options_bots.py). No network: the market is a fake, and the
+paper broker is only exercised up to its account guard."""
+import datetime
+import unittest
+
+from _load import load
+
+ob = load("trader-options", "options_bots")
+
+TODAY = datetime.date(2026, 12, 3)
+
+
+def occ(root, exp, kind, strike):
+    return "%s%s%s%08d" % (root, exp.strftime("%y%m%d"), "C" if kind == "call" else "P", round(strike * 1000))
+
+
+class FakeMarket:
+    def __init__(self, prices, iv=0.35):
+        self.prices, self.iv, self.over = dict(prices), iv, {}
+
+    def price(self, s):
+        return self.prices[s]
+
+    def _q(self, root, exp, kind, k, oi=1000):
+        S = self.prices[root]
+        T = (exp - TODAY).days / 365.0
+        p = ob.bs(S, k, T, self.iv, kind)[0]
+        sym = occ(root, exp, kind, k)
+        bid, ask = self.over.get(sym, (round(max(p - 0.005, 0.01), 3), round(p + 0.005, 3)))
+        return dict(symbol=sym, bid=bid, ask=ask, strike=k, exp=exp, kind=kind, oi=oi)
+
+    def chain(self, root, kind, dmin, dmax, today):
+        S = self.prices[root]
+        out = []
+        for d in (dmin, (dmin + dmax) // 2, dmax):
+            exp = today + datetime.timedelta(d)
+            for i in range(-10, 11):
+                k = round(S * (1 + i * 0.025), 0 if S > 50 else 1)
+                out.append(self._q(root, exp, kind, k))
+        return out
+
+    def option_quote(self, sym):
+        root, exp, kind, k = ob.parse_occ(sym)
+        q = self._q(root, exp, kind, k)
+        return q["bid"], q["ask"]
+
+
+W = dict(ob.DEFAULTS["wheel"], symbols=["F", "T"], budget_usd=5000)
+G = dict(ob.DEFAULTS["gamma"], underlying="SPY", max_premium_usd=6000)
+
+
+class Pricing(unittest.TestCase):
+    def test_put_call_parity_and_deltas(self):
+        S, K, T, v = 100.0, 100.0, 30 / 365.0, 0.3
+        c, dc, gc, _ = ob.bs(S, K, T, v, "call")
+        p, dp, gp, _ = ob.bs(S, K, T, v, "put")
+        self.assertAlmostEqual(c - p, S - K * __import__("math").exp(-ob.R_FREE * T), places=6)
+        self.assertTrue(0.5 < dc < 0.6 and -0.5 < dp < -0.4)
+        self.assertAlmostEqual(gc, gp)
+
+    def test_implied_vol_round_trip(self):
+        price = ob.bs(50, 48, 20 / 365.0, 0.42, "put")[0]
+        self.assertAlmostEqual(ob.implied_vol(price, 50, 48, 20 / 365.0, "put"), 0.42, places=3)
+
+    def test_parse_occ(self):
+        self.assertEqual(ob.parse_occ("F261211P00012500"), ("F", datetime.date(2026, 12, 11), "put", 12.5))
+
+
+class Shadow(unittest.TestCase):
+    def test_short_option_premium_realized_on_buyback(self):
+        st = {}
+        b = ob.ShadowBroker(st)
+        b.trade("X", -1, 0.80, "sell", mult=100)
+        b.trade("X", 1, 0.30, "buy back", mult=100)
+        self.assertAlmostEqual(st["realized"], 50.0)
+        self.assertEqual(st["positions"], {})
+
+    def test_stock_round_trip(self):
+        st = {}
+        b = ob.ShadowBroker(st)
+        b.trade("SPY", 30, 100.0, "hedge")
+        b.trade("SPY", -10, 103.0, "hedge")
+        self.assertAlmostEqual(st["realized"], 30.0)
+        self.assertEqual(st["positions"]["SPY"]["qty"], 20)
+
+
+class Wheel(unittest.TestCase):
+    def setUp(self):
+        self.m = FakeMarket({"F": 11.5, "T": 27.0})
+        self.st = {}
+        self.b = ob.ShadowBroker(self.st)
+
+    def run_once(self, **kw):
+        return ob.wheel_cycle(self.m, self.b, self.st, W, TODAY, 11 * 60, 16 * 60, **kw)
+
+    def test_sells_puts_within_budget_and_delta_range(self):
+        acts = self.run_once()
+        puts = [s for s in self.st["positions"] if ob.parse_occ(s)[2] == "put"]
+        self.assertTrue(puts, acts)
+        secured = sum(ob.parse_occ(s)[3] * 100 for s in puts)
+        self.assertLessEqual(secured, W["budget_usd"])
+        for s in puts:
+            _, exp, _, k = ob.parse_occ(s)
+            self.assertTrue(7 <= (exp - TODAY).days <= 21)
+            self.assertLess(k, self.m.prices[ob.parse_occ(s)[0]])       # out of the money
+
+    def test_no_new_puts_in_last_30_minutes(self):
+        acts = ob.wheel_cycle(self.m, self.b, self.st, W, TODAY, 15 * 60 + 45, 16 * 60)
+        self.assertEqual(self.st["positions"], {})
+
+    def test_take_profit_and_stop_loss(self):
+        self.run_once()
+        sym = next(iter(self.st["positions"]))
+        self.m.over[sym] = (0.01, 0.02)                                  # premium decayed
+        acts = self.run_once()
+        self.assertTrue(any(a.startswith("TAKE PROFIT") for a in acts), acts)
+        self.assertGreater(self.st["realized"], 0)
+        st2 = {}
+        b2 = ob.ShadowBroker(st2)
+        ob.wheel_cycle(self.m, b2, st2, dict(W, symbols=["F"]), TODAY, 11 * 60, 16 * 60)
+        sym2 = next(iter(st2["positions"]))
+        self.m.over[sym2] = (5.0, 5.1)                                   # blew through 3x
+        acts = ob.wheel_cycle(self.m, b2, st2, dict(W, symbols=[]), TODAY, 11 * 60, 16 * 60)
+        self.assertTrue(any(a.startswith("STOP LOSS") for a in acts), acts)
+        self.assertLess(st2["realized"], 0)
+
+    def test_assignment_then_covered_call_above_cost(self):
+        self.run_once()
+        put = next(s for s in self.st["positions"] if s.startswith("F"))
+        root, exp, _, k = ob.parse_occ(put)
+        self.m.prices["F"] = k - 1.0                                     # finishes in the money
+        acts = ob.wheel_cycle(self.m, self.b, self.st, W, exp, 16 * 60 + 5, 16 * 60, after_close=True)
+        self.assertTrue(any(a.startswith("ASSIGNED F") for a in acts), acts)
+        self.assertEqual(self.st["positions"]["F"]["qty"], 100)
+        acts = ob.wheel_cycle(self.m, self.b, self.st, dict(W, symbols=[]), exp, 11 * 60, 16 * 60)
+        calls = [s for s in self.st["positions"] if s.startswith("F") and len(s) > 15 and ob.parse_occ(s)[2] == "call"]
+        self.assertEqual(len(calls), 1, acts)
+        self.assertGreaterEqual(ob.parse_occ(calls[0])[3], k)
+
+
+class Gamma(unittest.TestCase):
+    def setUp(self):
+        self.m = FakeMarket({"SPY": 600.0}, iv=0.18)
+        self.st = {}
+        self.b = ob.ShadowBroker(self.st)
+
+    def test_opens_atm_straddle_under_cap(self):
+        acts = ob.gamma_cycle(self.m, self.b, self.st, G, TODAY)
+        self.assertTrue(acts[0].startswith("BUY STRADDLE"), acts)
+        self.assertLessEqual(self.st["cost"], G["max_premium_usd"])
+        kinds = sorted(ob.parse_occ(s)[2] for s in self.st["legs"])
+        self.assertEqual(kinds, ["call", "put"])
+
+    def test_skips_when_too_expensive(self):
+        acts = ob.gamma_cycle(self.m, self.b, self.st, dict(G, max_premium_usd=100), TODAY)
+        self.assertIn("no straddle", acts[0])
+
+    def test_hedges_after_a_move(self):
+        ob.gamma_cycle(self.m, self.b, self.st, G, TODAY)
+        self.m.prices["SPY"] = 615.0                                     # straddle now long delta
+        acts = ob.gamma_cycle(self.m, self.b, self.st, G, TODAY)
+        self.assertTrue(any(a.startswith("HEDGE -") for a in acts), acts)
+        self.assertLess(self.st["positions"]["SPY"]["qty"], 0)
+
+    def test_closes_on_max_loss(self):
+        ob.gamma_cycle(self.m, self.b, self.st, G, TODAY)
+        self.m.iv = 0.05                                                 # vol crush
+        acts = ob.gamma_cycle(self.m, self.b, self.st, dict(G, max_loss_usd=50), TODAY)
+        self.assertTrue(any(a.startswith("CLOSE STRADDLE (max loss") for a in acts), acts)
+        self.assertNotIn("legs", self.st)
+        self.assertEqual({s: p for s, p in self.st["positions"].items() if p["qty"]}, {})
+
+    def test_kill_switch_closes(self):
+        ob.gamma_cycle(self.m, self.b, self.st, G, TODAY)
+        acts = ob.gamma_cycle(self.m, self.b, self.st, G, TODAY, force_exit=True)
+        self.assertTrue(acts[0].startswith("CLOSE STRADDLE (kill switch)"), acts)
+
+
+class PaperGuard(unittest.TestCase):
+    class Http:
+        def __init__(self, num):
+            self.num = num
+
+        def call(self, method, url, body=None):
+            assert method == "GET"
+            return {"account_number": self.num}
+
+    def test_refuses_the_autopilot_account(self):
+        with self.assertRaises(ob.BotError):
+            ob.PaperBroker(self.Http("PA3ZEPONQ"), {"forbid_accounts": ["PA3ZEPONQ"]})
+
+    def test_refuses_a_live_account(self):
+        with self.assertRaises(ob.BotError):
+            ob.PaperBroker(self.Http("123456789"), {"forbid_accounts": []})
+
+    def test_accepts_another_paper_account(self):
+        ob.PaperBroker(self.Http("PA9OTHER"), {"forbid_accounts": ["PA3ZEPONQ"]})
+
+
+if __name__ == "__main__":
+    unittest.main()
