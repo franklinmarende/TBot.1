@@ -1,0 +1,13 @@
+Momentum lab run 2026-12-03: 59 symbols, last ~60 days of 5-min bars
+
+move>  entries to   exits    trades  days    avgR  win%    PF Sharpe maxDD_R  t_day
+2%     10:30        macd        374    53  +0.034    41  1.11   0.16    -5.2   0.07
+2%     10:30        bracket     374    53  -0.003    46  0.99  -1.30    -5.9  -0.60
+2%     12:00        macd        559    57  +0.025    40  1.07  -1.12    -7.9  -0.53
+2%     12:00        bracket     559    57  -0.051    44  0.87  -2.83    -9.0  -1.34
+4%     10:30        macd        160    37  +0.171    41  1.55  -0.02    -3.6  -0.01
+4%     10:30        bracket     160    37  +0.035    46  1.10  -2.62    -5.7  -1.01
+4%     12:00        macd        235    45  +0.118    40  1.34  -0.87    -4.9  -0.37
+4%     12:00        bracket     235    45  -0.018    42  0.96  -3.34    -8.1  -1.41
+
+60 days is short: treat |t| < 2.6 as noise (8 variants tested). Costs 0.05% round trip.
