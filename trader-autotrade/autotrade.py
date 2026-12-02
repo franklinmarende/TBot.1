@@ -353,6 +353,9 @@ def flatten(api, st, why):
             left.append(sym)
     if left:
         log("NOT FLAT: %s still open (%s); retrying next cycle" % (", ".join(left), why))
+        notify_user("Autopilot could not close %s" % ", ".join(left),
+                    "Still open after the close-out (%s). It retries every cycle; if it is still open near "
+                    "16:00 ET, close it in the Alpaca app." % why, priority="urgent")
     return left
 
 
@@ -594,6 +597,8 @@ def cycle(dry=False):
         log("PASS %s gates: %s" % (sym, why))
         placed, msg = place_one(api, st, dry)
         log(("BUY  %s [%s] %s" if placed else "NO   %s [%s] %s") % (sym, acct, msg))
+        if placed:
+            notify_user("Autopilot bought %s [%s]" % (sym, acct), msg[:300], priority="default")
         if not placed and not dry:
             st["skipped"][sym] = msg
         write_json(STATE, st)
@@ -656,10 +661,31 @@ $app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell
 """
 
 
-def notify_user(title, body):
-    """Log an ALERT line and show a Windows notification (a msg.exe pop-up if the
-    notification fails). Works offline. Never raises: an alert must not stop the bot."""
+def phone_push(title, body, priority="high"):
+    """Send to the ntfy app on your phone (https://ntfy.sh) when AUTOPILOT_NTFY_TOPIC is set.
+    The topic name works like a password: pick a long random one. Only the alert text is sent.
+    AUTOPILOT_NTFY_SERVER overrides https://ntfy.sh for a self-hosted server. Never raises."""
+    topic = os.environ.get("AUTOPILOT_NTFY_TOPIC", "").strip()
+    if not topic:
+        return False
+    server = os.environ.get("AUTOPILOT_NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+    req = urllib.request.Request(
+        "%s/%s" % (server, urllib.request.quote(topic, safe="")), data=str(body)[:1000].encode("utf-8"),
+        method="POST", headers={"Title": str(title).encode("ascii", "replace").decode()[:120],
+                                "Priority": priority, "Tags": "chart_with_upwards_trend"})
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+        return True
+    except Exception as e:
+        log("  phone alert not sent: %s" % type(e).__name__)
+        return False
+
+
+def notify_user(title, body, priority="high"):
+    """Log an ALERT line, push it to the phone (if set up) and show a Windows notification
+    (a msg.exe pop-up if that fails). Never raises: an alert must not stop the bot."""
     log("ALERT: %s. %s" % (title, body))
+    phone_push(title, body, priority)
     if os.name != "nt":
         return
     import base64
@@ -719,6 +745,20 @@ class OutageWatch:
         self.since, self.alerted = None, False
 
 
+def day_summary():
+    """One end-of-day alert: trades taken and the account's P&L for the day. Never raises."""
+    try:
+        cfg, _ = load_config()
+        acct = Alpaca(bool(cfg.get("paper", True))).account()
+        pnl = float(acct.get("equity") or 0) - float(acct.get("last_equity") or 0)
+        traded = _traded_today()
+        notify_user("Autopilot day over: %s$%.2f" % ("+" if pnl >= 0 else "-", abs(pnl)),
+                    "%d trade(s): %s. Equity $%s. Everything closed by the flat-by time." % (
+                        len(traded), ", ".join(traded) or "none", acct.get("equity")), priority="default")
+    except Exception as e:
+        log("  day summary not sent: %s" % e)
+
+
 def _traded_today():
     st = read_json(STATE, {}) or {}
     return list(st.get("traded") or []) if st.get("date") == ny_now().strftime("%Y-%m-%d") else []
@@ -758,6 +798,8 @@ def cmd_run(a):
                 return 1
         if status in ("done", "nosession") and not a.dry_run:
             write_pnl()
+            if status == "done":
+                day_summary()
         if not a.loop or status in ("done", "nosession"):
             return 0
         if status == "closed":

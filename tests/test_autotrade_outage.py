@@ -90,5 +90,48 @@ class Notify(unittest.TestCase):
         self.assertTrue(lines[0].startswith("ALERT: T."))
 
 
+class Phone(unittest.TestCase):
+    def setUp(self):
+        self.saved = (at.urllib.request.urlopen, at.log, dict(at.os.environ))
+        self.lines, self.reqs = [], []
+        at.log = self.lines.append
+
+        class R:
+            def read(self_):
+                return b"{}"
+        def fake(req, timeout=None):
+            self.reqs.append(req)
+            return R()
+        at.urllib.request.urlopen = fake
+
+    def tearDown(self):
+        at.urllib.request.urlopen, at.log, env = self.saved
+        at.os.environ.clear()
+        at.os.environ.update(env)
+
+    def test_off_without_a_topic(self):
+        at.os.environ.pop("AUTOPILOT_NTFY_TOPIC", None)
+        self.assertFalse(at.phone_push("T", "B"))
+        self.assertEqual(self.reqs, [])
+
+    def test_posts_title_and_body_to_the_topic(self):
+        at.os.environ["AUTOPILOT_NTFY_TOPIC"] = "my-secret-topic-123"
+        at.os.environ.pop("AUTOPILOT_NTFY_SERVER", None)
+        self.assertTrue(at.phone_push("Autopilot bought AMD", "BUY 3 AMD", "default"))
+        r = self.reqs[0]
+        self.assertEqual(r.full_url, "https://ntfy.sh/my-secret-topic-123")
+        self.assertEqual(r.data, b"BUY 3 AMD")
+        self.assertEqual(r.get_header("Title"), "Autopilot bought AMD")
+        self.assertEqual(r.get_header("Priority"), "default")
+
+    def test_network_failure_never_raises_and_hides_the_topic(self):
+        at.os.environ["AUTOPILOT_NTFY_TOPIC"] = "my-secret-topic-123"
+        def boom(req, timeout=None):
+            raise OSError("offline my-secret-topic-123")
+        at.urllib.request.urlopen = boom
+        self.assertFalse(at.phone_push("T", "B"))
+        self.assertNotIn("my-secret-topic-123", " ".join(self.lines))
+
+
 if __name__ == "__main__":
     unittest.main()

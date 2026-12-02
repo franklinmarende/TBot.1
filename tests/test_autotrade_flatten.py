@@ -69,12 +69,14 @@ class FakeAlpaca:
 class Base(unittest.TestCase):
     def setUp(self):
         self.lines = []
-        self._log, self._sleep = at.log, at.time.sleep
+        self.alerts = []
+        self._log, self._sleep, self._notify = at.log, at.time.sleep, at.notify_user
         at.log = self.lines.append
         at.time.sleep = lambda s: None
+        at.notify_user = lambda title, body, priority="high": self.alerts.append((title, priority))
 
     def tearDown(self):
-        at.log, at.time.sleep = self._log, self._sleep
+        at.log, at.time.sleep, at.notify_user = self._log, self._sleep, self._notify
 
     def text(self):
         return "\n".join(self.lines)
@@ -96,6 +98,7 @@ class Flatten(Base):
         self.assertEqual(left, ["AMD"])
         self.assertNotIn("PLTR", api.pos)
         self.assertIn("NOT FLAT: AMD", self.text())
+        self.assertEqual(self.alerts, [("Autopilot could not close AMD", "urgent")])
 
     def test_position_still_there_after_close_is_reported(self):
         api = FakeAlpaca({"AMD": 2}, stuck={"AMD"})
