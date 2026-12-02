@@ -288,19 +288,71 @@ def sync_portfolio(api, cfg):
 
 # ---------------------------------------------------------------- the cycle
 
+FLAT_WAIT_SECONDS = 15      # how long to wait for cancels to free the shares, and for the close to fill
+FLAT_CLOSE_TRIES = 3
+
+
+def _position(api, sym):
+    return next((p for p in api.positions() if p.get("symbol") == sym), None)
+
+
+def _flatten_one(api, sym, why):
+    """Cancel sym's open orders, wait until Alpaca frees the shares, close the
+    position and wait until it is gone. Raises AutoError if it is still open."""
+    for o in api.open_orders(sym):
+        try:
+            api.cancel(o["id"])
+        except AutoError as e:
+            log("  could not cancel %s order %s: %s" % (sym, o["id"], e))
+    # Cancels are asynchronous: until they land, the shares stay "held_for_orders"
+    # and DELETE /v2/positions answers 403 "insufficient qty available".
+    for _ in range(FLAT_WAIT_SECONDS):
+        p = _position(api, sym)
+        if p is None:
+            log("FLAT %s (%s): already closed, by its stop or target" % (sym, why))
+            return
+        if float(p.get("qty_available") or 0) >= float(p.get("qty") or 0) and not api.open_orders(sym):
+            break
+        time.sleep(1)
+    order, last = None, None
+    for i in range(FLAT_CLOSE_TRIES):
+        try:
+            order = api.close_position(sym)
+            break
+        except AutoError as e:
+            last = e
+            log("  close %s failed (try %d of %d): %s" % (sym, i + 1, FLAT_CLOSE_TRIES, e))
+            if _position(api, sym) is None:
+                log("FLAT %s (%s): closed while retrying" % (sym, why))
+                return
+            time.sleep(2)
+    if order is None:
+        raise AutoError("could not close %s: %s" % (sym, last))
+    for _ in range(FLAT_WAIT_SECONDS):
+        if _position(api, sym) is None:
+            log("FLAT %s %s shares (%s), order %s" % (sym, p.get("qty"), why, order.get("id")))
+            return
+        time.sleep(1)
+    raise AutoError("close order %s for %s sent, but the position is still open after %ss" % (
+        order.get("id"), sym, FLAT_WAIT_SECONDS))
+
+
 def flatten(api, st, why):
+    """Close every position the bot opened today and confirm each is gone. One
+    symbol failing does not stop the others. Returns the symbols still open."""
     held = {p["symbol"]: p for p in api.positions()}
+    left = []
     for sym in list(st["traded"]):
         if sym not in held:
             continue
-        for o in api.open_orders(sym):
-            try:
-                api.cancel(o["id"])
-            except AutoError as e:
-                log("  could not cancel %s order %s: %s" % (sym, o["id"], e))
-        time.sleep(1)
-        o = api.close_position(sym)
-        log("FLAT %s %s shares (%s), order %s" % (sym, held[sym].get("qty"), why, o.get("id")))
+        try:
+            _flatten_one(api, sym, why)
+        except AutoError as e:
+            log("ERROR: %s" % e)
+            left.append(sym)
+    if left:
+        log("NOT FLAT: %s still open (%s); retrying next cycle" % (", ".join(left), why))
+    return left
 
 
 _NEWS_KEYWORDS = []
@@ -483,14 +535,20 @@ def cycle(dry=False):
     flat_at, entries_until = session_times(cfg, clock)
 
     if os.path.exists(STOP_FILE):
-        flatten(api, st, "kill switch trader/STOP")
+        left = flatten(api, st, "kill switch trader/STOP")
         write_json(STATE, st)
+        if left:
+            return "wait", "kill switch on, but still open: %s; retrying" % ", ".join(left)
         return "stopped", "kill switch on: no new trades"
 
     t = mins(now)
     if t >= flat_at:
-        flatten(api, st, "flat by %s" % fmt_hhmm(flat_at))
+        left = flatten(api, st, "flat by %s" % fmt_hhmm(flat_at))
         write_json(STATE, st)
+        if left:
+            # not "done": the loop must stay alive and try again next cycle
+            return "wait", "past flat_by (%s) but still open: %s; retrying" % (
+                fmt_hhmm(flat_at), ", ".join(left))
         return "done", "past flat_by (%s): everything closed for today" % fmt_hhmm(flat_at)
     if t < hhmm(cfg.get("no_entries_before", "09:45")) or t > entries_until:
         write_json(STATE, st)
@@ -656,7 +714,10 @@ def cmd_flatten(a):
     cfg, _ = load_config()
     api = Alpaca(bool(cfg.get("paper", True)))
     st = today_state(ny_now().strftime("%Y-%m-%d"))
-    flatten(api, st, "by hand")
+    left = flatten(api, st, "by hand")
+    if left:
+        print("STILL OPEN: %s. Close them in the Alpaca dashboard." % ", ".join(left), file=sys.stderr)
+        return 1
     return 0
 
 
