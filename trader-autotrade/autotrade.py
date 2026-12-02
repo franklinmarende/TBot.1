@@ -73,6 +73,7 @@ DEFAULTS = {
     "mc_targets": ["1R", "1.5R", "2R"],
     "min_sim_p_target": 0.0,        # Monte Carlo: min share of runs that reach the target
     "loop_every_seconds": 60,
+    "outage_alert_minutes": 5,      # Windows alert when Alpaca is unreachable this long in market hours
 }
 
 PAPER_URL = "https://paper-api.alpaca.markets"
@@ -641,19 +642,111 @@ def keep_awake():
         pass
 
 
+# ---------------------------------------------------------------- alerts
+
+_TOAST_PS = r"""
+$ErrorActionPreference = 'Stop'
+[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null
+$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02)
+$t = $x.GetElementsByTagName('text')
+$t.Item(0).AppendChild($x.CreateTextNode('%s')) > $null
+$t.Item(1).AppendChild($x.CreateTextNode('%s')) > $null
+$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe'
+[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app).Show([Windows.UI.Notifications.ToastNotification]::new($x))
+"""
+
+
+def notify_user(title, body):
+    """Log an ALERT line and show a Windows notification (a msg.exe pop-up if the
+    notification fails). Works offline. Never raises: an alert must not stop the bot."""
+    log("ALERT: %s. %s" % (title, body))
+    if os.name != "nt":
+        return
+    import base64
+    q = lambda s: str(s).replace("'", "''")[:250]
+    script = _TOAST_PS % (q(title), q(body))
+    try:
+        r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                            "-EncodedCommand", base64.b64encode(script.encode("utf-16-le")).decode()],
+                           capture_output=True, timeout=30)
+        if r.returncode == 0:
+            return
+    except Exception:
+        pass
+    try:
+        subprocess.run(["msg", "*", "/TIME:0", "%s: %s" % (title, body)], capture_output=True, timeout=15)
+    except Exception as e:
+        log("  alert could not be shown: %s" % e)
+
+
+def is_connectivity_error(err):
+    s = str(err)
+    return "cannot reach Alpaca" in s or any((" -> %d" % c) in s for c in range(500, 600))
+
+
+def market_hours_guess(now):
+    """Without Alpaca's clock we can't know for sure; weekdays 9:25-16:05 New York."""
+    m = now.hour * 60 + now.minute
+    return now.weekday() < 5 and 9 * 60 + 25 <= m <= 16 * 60 + 5
+
+
+class OutageWatch:
+    """Alerts once when Alpaca has been unreachable for `after_minutes` during market
+    hours, and once more when it comes back."""
+
+    def __init__(self, notify, after_minutes=5, clock=time.time):
+        self.notify, self.after, self.clock = notify, after_minutes * 60, clock
+        self.since, self.alerted = None, False
+
+    def failed(self, in_hours, traded_today=()):
+        now = self.clock()
+        if self.since is None:
+            self.since = now
+        if self.alerted or not in_hours or now - self.since < self.after:
+            return
+        self.alerted = True
+        body = ("No connection for %d min: no new trades, and no 15:55 close-out until it is back. "
+                "Check the PC's internet." % ((now - self.since) // 60))
+        if traded_today:
+            body = ("Traded today: %s. Their stop/target sit at Alpaca but expire at 16:00; "
+                    "close them in the Alpaca app if this lasts. " % ", ".join(traded_today)) + body
+        self.notify("Autopilot can't reach Alpaca", body)
+
+    def ok(self):
+        if self.alerted:
+            self.notify("Autopilot back online",
+                        "Alpaca reachable again after %d min." % ((self.clock() - self.since) // 60))
+        self.since, self.alerted = None, False
+
+
+def _traded_today():
+    st = read_json(STATE, {}) or {}
+    return list(st.get("traded") or []) if st.get("date") == ny_now().strftime("%Y-%m-%d") else []
+
+
 def cmd_run(a):
+    watch = None
     if a.loop and not a.dry_run:
         if not single_instance():
             log("another autopilot is already running (%s is locked); this one exits" % LOCK)
             return 0
         keep_awake()
+        try:
+            mins_ = int(load_config()[1].get("outage_alert_minutes", 5))
+        except Exception:
+            mins_ = 5
+        watch = OutageWatch(notify_user, mins_)
     while True:
         try:
             status, msg = cycle(dry=a.dry_run)
             log("cycle: %s" % msg)
+            if watch:
+                watch.ok()
         except AutoError as e:
             log("ERROR: %s" % e)
             status = "error"
+            if watch and is_connectivity_error(e):
+                watch.failed(market_hours_guess(ny_now()), _traded_today())
             if not a.loop or "enabled" in str(e) or "live_acknowledged" in str(e) or "ALPACA_" in str(e):
                 return 1
         except Exception as e:
