@@ -43,6 +43,7 @@ import datetime as _dt
 import email.utils
 import gzip
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -189,6 +190,10 @@ class Fetcher(object):
             raise NewsError("HTTP %s for %s" % (exc.code, url))
         except urllib.error.URLError as exc:
             raise NewsError("could not reach %s: %s" % (url, exc.reason))
+        except (OSError, http.client.HTTPException) as exc:
+            # A read that times out or a dropped connection: report it like any
+            # other fetch error instead of crashing with a traceback (exit 1).
+            raise NewsError("could not read %s: %s" % (url, type(exc).__name__))
 
 
 def yahoo_symbol(ticker):

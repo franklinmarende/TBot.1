@@ -361,12 +361,40 @@ def flatten(api, st, why):
 
 _NEWS_KEYWORDS = []
 
+# Words that name each company in a headline. A Yahoo headline only counts
+# against a stock when it names the stock or the company: the per-ticker feed
+# also carries stories about other firms (2026-12-03: an energy-dividend story
+# tagged GOOGL "capital", a Kalshi story tagged COIN "halt"). Add more in
+# config.json under autotrade.news_names, e.g. {"XYZ": ["Xyz Corp"]}.
+NEWS_NAMES = {
+    "TSLA": ["Tesla"], "NVDA": ["Nvidia"], "AMD": ["Advanced Micro"],
+    "AAPL": ["Apple", "iPhone"], "META": ["Meta", "Facebook", "Instagram", "WhatsApp"],
+    "AMZN": ["Amazon", "AWS"], "MSFT": ["Microsoft"], "PLTR": ["Palantir"],
+    "GOOGL": ["Google", "Alphabet", "YouTube", "Waymo"], "GOOG": ["Google", "Alphabet", "YouTube", "Waymo"],
+    "AVGO": ["Broadcom"], "MRVL": ["Marvell"], "INTC": ["Intel"], "SNOW": ["Snowflake"],
+    "CRWD": ["CrowdStrike"], "NFLX": ["Netflix"], "ORCL": ["Oracle"], "SHOP": ["Shopify"],
+    "HOOD": ["Robinhood"], "QCOM": ["Qualcomm"], "COIN": ["Coinbase"],
+}
 
-def headline_tags(it):
+
+def names_company(sym, title, extra=None):
+    """True if the headline names the stock: its ticker (in capitals) or one of
+    the company's names (any case). None when the bot has no names for it."""
+    import re
+    names = list(NEWS_NAMES.get(sym, [])) + list((extra or {}).get(sym, []))
+    if not names:
+        return None
+    if re.search(r"(?<![A-Za-z])%s(?![A-Za-z])" % re.escape(sym), title):
+        return True
+    return any(re.search(r"(?<![A-Za-z])%s(?![A-Za-z])" % re.escape(n), title, re.I) for n in names)
+
+
+def headline_tags(it, sym=None, extra_names=None):
     """Skip tags for one news item. Yahoo headlines are judged on the headline
     alone: their summaries are often a recycled newsletter teaser about another
     company (on 2026-11-23 one "Reported SEC Probe" blurb tagged every story
-    "legal"). SEC filings keep the tags trader-news gave them."""
+    "legal"), and a headline that does not name the company gets no skip tags
+    (P-3). SEC filings keep the tags trader-news gave them."""
     tags = set(it.get("tags") or [])
     if it.get("kind") != "headline":
         return tags
@@ -382,28 +410,56 @@ def headline_tags(it):
             return tags                      # cannot load the rules: keep the stricter tags
     import re
     title = it.get("title") or ""
+    if sym and names_company(sym, title, extra_names) is False:
+        return set()
     return {label for label, rx in _NEWS_KEYWORDS if re.search(rx, title, re.I)}
+
+
+NEWS_TRIES = 2
+NEWS_RETRY_SECONDS = 5
+
+
+def news_check(sym, auto):
+    """Run trader-news for one stock, retrying once. Returns (news, problem):
+    the parsed JSON and "", or None and why the headlines could not be read.
+    Exit 1 from news.py only means "nothing new", so it is not a failure; and
+    --all judges every item in the window, whether or not it was seen before."""
+    problem = ""
+    for attempt in range(NEWS_TRIES):
+        code, out = step("trader-news/news.py", "--tickers", sym, "--hours", auto["news_hours"],
+                         "--json", "--dry-run", "--all")
+        news = None
+        if code in (0, 1) and out.strip():
+            try:
+                news = json.loads(out)
+            except ValueError:
+                problem = "unreadable output"
+        else:
+            problem = "news.py exit %s" % code
+        if news is not None:
+            failed = [n for n in news.get("notes") or [] if str(n).startswith("headlines for")]
+            if not failed:
+                return news, ""
+            problem = str(failed[0])[:120]
+        if attempt + 1 < NEWS_TRIES:
+            log("  news check for %s failed (%s); retrying in %ss" % (sym, problem, NEWS_RETRY_SECONDS))
+            time.sleep(NEWS_RETRY_SECONDS)
+    return None, problem
 
 
 def vet(sym, auto, cfg):
     """news -> entry -> exit -> time machine. Returns (ok, reason)."""
-    code, out = step("trader-news/news.py", "--tickers", sym, "--hours", auto["news_hours"],
-                     "--json", "--dry-run")
-    if code == 0 and out.strip():
-        try:
-            news = json.loads(out)
-        except ValueError:
-            news = {}
-        bad = set(auto["skip_news_tags"])
-        for it in news.get("items", []):
-            hit = bad & headline_tags(it)
-            if hit:
-                return False, "news: %s (%s)" % (it.get("title", "")[:70], ", ".join(sorted(hit)))
-        for m in news.get("moves", []):
-            if abs(float(m.get("pct") or 0)) >= float(auto["skip_if_moved_pct"]):
-                return False, "already moved %.1f%% today" % m["pct"]
-    else:
-        return False, "news check failed"
+    news, problem = news_check(sym, auto)
+    if news is None:
+        return False, "news check failed (%s)" % problem
+    bad = set(auto["skip_news_tags"])
+    for it in news.get("items", []):
+        hit = bad & headline_tags(it, sym, auto.get("news_names"))
+        if hit:
+            return False, "news: %s (%s)" % (it.get("title", "")[:70], ", ".join(sorted(hit)))
+    for m in news.get("moves", []):
+        if abs(float(m.get("pct") or 0)) >= float(auto["skip_if_moved_pct"]):
+            return False, "already moved %.1f%% today" % m["pct"]
 
     code, out = step("trader-entry/entry.py", "check", sym, "--setup", "orb", "--write", "--json")
     try:
