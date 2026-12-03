@@ -101,7 +101,7 @@ Template:
 - How we'd know it worked: "news check failed" drops below 5% of gate stops in `gates.csv`.
 - Risk: more trades, and the strategy's expected value is still unproven (see P-1). Part (b)
   changes which news blocks a trade, so it needs your OK.
-- Status: APPROVED and applied 2026-12-03 (`64ca611`, 16 tests).
+- Status: APPROVED and applied 2026-12-03 (`a2bed97`, 16 tests).
   - Cause found: `news.py` crashed on a read timeout (an uncaught `TimeoutError`, so exit 1 with no
     output). It now reports the timeout in its notes. The bot retries once after 5 s and gives the
     reason in the skip, for example "news check failed (headlines for NVDA: ... TimeoutError)".
