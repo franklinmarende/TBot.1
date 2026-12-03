@@ -101,4 +101,15 @@ Template:
 - How we'd know it worked: "news check failed" drops below 5% of gate stops in `gates.csv`.
 - Risk: more trades, and the strategy's expected value is still unproven (see P-1). Part (b)
   changes which news blocks a trade, so it needs your OK.
-- Status: open
+- Status: APPROVED and applied 2026-12-03 (`64ca611`, 16 tests).
+  - Cause found: `news.py` crashed on a read timeout (an uncaught `TimeoutError`, so exit 1 with no
+    output). It now reports the timeout in its notes. The bot retries once after 5 s and gives the
+    reason in the skip, for example "news check failed (headlines for NVDA: ... TimeoutError)".
+  - Exit 1 from `news.py` means "nothing new", not a failure, so it no longer causes a skip. The bot
+    passes `--all`, so every item in the 18-hour window is judged.
+  - (b) A Yahoo headline only blocks a stock when it names the ticker or the company (a name list
+    for the 20 symbols in `autotrade.py`, extendable with `autotrade.news_names` in config). SEC
+    filings and symbols with no name list keep the old rule. The keyword list itself is unchanged.
+  - Live check before the Dec 3 open: all 20 symbols passed the news gate. GOOGL ("capital") and
+    COIN ("halt") would have been skipped under the old rule.
+  - How we'd know it worked: "news check failed" under 5% of gate stops in `gates.csv`.
