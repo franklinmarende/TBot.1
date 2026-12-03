@@ -1,7 +1,9 @@
 # Nightly review: scheduled task prompt
 
-The schedule wasn't created automatically because the scheduled-task permission was refused.
-Set it up as a Claude scheduled task:
+Created 2026-12-03 as a Claude scheduled task (see "Scheduled" in the Claude app sidebar). The live
+prompt is in `C:\Users\frank\.claude\scheduled-tasks\autopilot-nightly-review\SKILL.md`. That
+copy also tracks the P-3 news-failure rate and the shadow options bots, and sends its alert through
+`autotrade.phone_push` (ntfy). The copy below is the original.
 - Task ID: `autopilot-nightly-review`
 - Schedule: cron `30 0 * * 2-6` (00:30 Nairobi time, Tue–Sat, which is after each US close)
 - Prompt: everything below the line.
