@@ -166,6 +166,10 @@ Template:
     `journal/shadow_p9.csv`) and trades exactly as before. The new code loads at the 16:15 start.
   - `orb_lab.py --shadow-p9` scores the log on Alpaca bars, and the nightly review reports it.
   - Decide after 30+ "would take" trades. Switching it on (`p9_mode` "on") needs your OK.
+  - 2026-12-04, your request: P-9 also runs ON, with real paper orders, in a second bot on a second
+    Alpaca paper account (folder `trading/p9`, task "Day Trader Autopilot P-9", keys
+    `ALPACA_P9_API_KEY` / `ALPACA_P9_SECRET_KEY`, same $10,000 budget and limits). It refuses
+    PA3ZEPONQ. The original bot is unchanged, so the nightly review compares the two side by side.
 
 ## P-10 Position size: the $1,500 order cap halves the risk you set  (2026-12-04)
 - Finding, not a change yet: `max_order_usd` 1500 and `max_position_pct` 15% of $10,000 cap
