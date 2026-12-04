@@ -10,3 +10,7 @@ trading/forwardtest/trial/cache/
 # Temp files
 *.tmp
 trading/trader/mc/
+
+# Second autopilot (P-9 test on a second paper account): only its config is tracked
+trading/p9/trader/*
+!trading/p9/trader/config.json
