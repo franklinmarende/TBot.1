@@ -56,7 +56,20 @@ def fetch(symbols, start, end, feed="sip"):
             return out
 
 
-def update(symbols, start, end, feed="sip"):
+def _rth(bar):
+    """True for a bar starting 9:30-15:55 New York (regular hours), DST-aware without tz data."""
+    t = datetime.datetime.strptime(bar[0][:16], "%Y-%m-%dT%H:%M")
+    y = t.year
+    mar = datetime.date(y, 3, 8)
+    nov = datetime.date(y, 11, 1)
+    dst = (mar + datetime.timedelta(days=(6 - mar.weekday()) % 7)) <= t.date() < \
+          (nov + datetime.timedelta(days=(6 - nov.weekday()) % 7))
+    m = (t.hour - (4 if dst else 5)) * 60 + t.minute
+    return 570 <= m < 960
+
+
+def update(symbols, start, end, feed="sip", rth_only=False):
+    """rth_only keeps regular-hours bars only (about 40% of the file size)."""
     os.makedirs(CACHE, exist_ok=True)
     for s in symbols:
         path = os.path.join(CACHE, s + ".json")
@@ -69,6 +82,8 @@ def update(symbols, start, end, feed="sip"):
             print("%-6s up to date (%d bars)" % (s, len(have)))
             continue
         got = fetch([s], frm, end, feed)[s]
+        if rth_only:
+            got = [b for b in got if _rth(b)]
         have += got
         json.dump(have, open(path, "w"))
         print("%-6s +%d bars, %d total, %s .. %s" % (s, len(got), len(have),

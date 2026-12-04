@@ -170,6 +170,15 @@ Template:
     Alpaca paper account (folder `trading/p9`, task "Day Trader Autopilot P-9", keys
     `ALPACA_P9_API_KEY` / `ALPACA_P9_SECRET_KEY`, same $10,000 budget and limits). It refuses
     PA3ZEPONQ. The original bot is unchanged, so the nightly review compares the two side by side.
+  - PRE-REGISTERED out-of-sample test, written 2026-12-04 before running it (council verdict, your
+    request). The spec is frozen in `trading/forwardtest/p9_oos.py`.
+    - Universe: 100 liquid US stocks, none of the bot's 20, in 5 fixed groups of 20.
+    - Rule: P-9 exactly. Or-low stop, 1.5R target, first 6 a day per group.
+    - Costs: 0.05% plus a 0.10% stress (0.15% round trip).
+    - Judged on DAILY R, not per trade, over Feb 2024 – Dec 2026.
+    - **PASS** if the daily-R t ≥ 2.0 and the average daily R is positive in both halves.
+    - **RETIRE** if t < 2.0. The P-9 bot would then be stopped, with your OK.
+    - Known bias: the 100 are large today (survivorship), which flatters long breakouts.
 
 ## P-10 Position size: the $1,500 order cap halves the risk you set  (2026-12-04)
 - Finding, not a change yet: `max_order_usd` 1500 and `max_position_pct` 15% of $10,000 cap
