@@ -45,7 +45,7 @@ class FakeMarket:
         return q["bid"], q["ask"]
 
 
-W = dict(ob.DEFAULTS["wheel"], symbols=["F", "T"], budget_usd=5000)
+W = dict(ob.DEFAULTS["wheel"], symbols=["F", "T"], budget_usd=5000, max_sector_pct=100, max_delta_pct=1000)
 G = dict(ob.DEFAULTS["gamma"], underlying="SPY", max_premium_usd=6000)
 
 
@@ -362,6 +362,48 @@ class KillSwitch(unittest.TestCase):
         finally:
             os.chdir(cwd)
             shutil.rmtree(tmp)
+
+
+class Caps(unittest.TestCase):
+    """P-13 (owner's OK 2026-12-04): cash per sector and the book's total delta are capped."""
+
+    def test_sector_of_and_exposure(self):
+        w = dict(ob.DEFAULTS["wheel"])
+        self.assertEqual(ob.sector_of("BAC", w), "banks")
+        self.assertEqual(ob.sector_of("ZZZ", w), "ZZZ")                       # unlisted: its own sector
+        opts = {"BAC261211P00045000": {"qty": -2, "avg": 0.5, "mult": 100}}
+        stocks = {"WFC": {"qty": 100, "avg": 80.0, "mult": 1}}
+        pend = {"SOFI261211P00013000": -3}
+        ex = ob.sector_exposure(opts, stocks, pend, w)
+        self.assertEqual(ex, {"banks": 9000 + 8000, "fintech": 3900})
+
+    def test_sector_cap_trims_contracts(self):
+        m = FakeMarket({"SOFI": 13.0, "NU": 12.0})
+        st = {}
+        b = ob.ShadowBroker(st)
+        w = dict(ob.DEFAULTS["wheel"], symbols=["SOFI", "NU"], budget_usd=20000,
+                 max_sector_pct=10, max_delta_pct=1000)                     # fintech cap $2,000
+        acts = ob.wheel_cycle(m, b, st, w, TODAY, 11 * 60, 16 * 60)
+        secured = sum(ob.parse_occ(s)[3] * 100 * -p["qty"] for s, p in st["positions"].items())
+        self.assertLessEqual(secured, 2000, acts)
+        self.assertTrue(any("cap" in a for a in acts), acts)
+
+    def test_delta_cap_counts_the_existing_book(self):
+        m = FakeMarket({"F": 11.5, "T": 27.0})
+        # avg premium 0.10: neither take profit (ask <= 0.05) nor stop (ask >= 0.30) fires
+        st = {"positions": {"F261218P00011000": {"qty": -10, "avg": 0.10, "mult": 100}}}
+        b = ob.ShadowBroker(st)
+        book = ob.book_delta_dollars(m, st["positions"], {}, TODAY)
+        self.assertGreater(book, 0)
+        w = dict(ob.DEFAULTS["wheel"], symbols=["T"], budget_usd=50000, max_sector_pct=100,
+                 max_delta_pct=book / 50000 * 100 + 0.01)                   # no room for more delta
+        acts = ob.wheel_cycle(m, b, st, w, TODAY, 11 * 60, 16 * 60)
+        self.assertFalse(any(ob.parse_occ(s)[0] == "T" for s in st["positions"]), acts)
+        self.assertTrue(any("delta" in a for a in acts), acts)
+
+    def test_defaults_are_25_and_30_percent(self):
+        self.assertEqual(ob.DEFAULTS["wheel"]["max_sector_pct"], 25)
+        self.assertEqual(ob.DEFAULTS["wheel"]["max_delta_pct"], 30)
 
 
 class Alerts(unittest.TestCase):

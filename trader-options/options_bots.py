@@ -59,6 +59,8 @@ DEFAULTS = {
         "max_spread_pct": 25, "take_profit_pct": 50, "stop_loss_multiple": 3.0, "run_every_minutes": 30,
         "max_per_symbol_usd": 0,    # 0 = budget / number of symbols
         "max_contracts": 10,        # per order
+        "max_sector_pct": 25,       # P-13: cash per sector, % of the budget
+        "max_delta_pct": 30,        # P-13: the book's long-stock equivalent, % of the budget
     },
     "gamma": {
         "enabled": True, "underlying": "SPY", "dte_min": 30, "dte_max": 60, "open_interest_min": 100,
@@ -462,12 +464,33 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
             acts.append("skip %s: %s" % (root, e))
             continue
         if best:
+            best["S"] = S
             cands.append(best)
     per_symbol = float(w.get("max_per_symbol_usd") or 0) or w["budget_usd"] / max(1, len(w["symbols"]))
+    # P-13 (owner's OK 2026-12-04): cap cash per sector and the book's total delta, because these
+    # stocks tend to fall together and a falling market raises the delta of the puts already sold
+    sector_cap = w["budget_usd"] * float(w.get("max_sector_pct") or 100) / 100.0
+    delta_cap = w["budget_usd"] * float(w.get("max_delta_pct") or 1000) / 100.0
+    by_sector = sector_exposure(opts, stocks, pend_opts, w)
+    book = book_delta_dollars(mkt, opts, stocks, today) if cands else 0.0
     for c in sorted(cands, key=lambda c: -c["score"]):
         n = put_contracts(c["strike"] * 100, room, per_symbol, w, c.get("oi", 0))
         if n < 1:
             continue
+        sec = sector_of(parse_occ(c["symbol"])[0], w)
+        one_cash, one_delta = c["strike"] * 100, abs(c["delta"]) * 100 * c["S"]
+        full = n
+        while n > 0 and (by_sector.get(sec, 0) + n * one_cash > sector_cap or book + n * one_delta > delta_cap):
+            n -= 1
+        if n < 1:
+            acts.append("skip %s: %s cap (sector %s $%.0f of $%.0f, book delta $%.0f of $%.0f)" % (
+                parse_occ(c["symbol"])[0], "sector" if by_sector.get(sec, 0) + one_cash > sector_cap else "delta",
+                sec, by_sector.get(sec, 0), sector_cap, book, delta_cap))
+            continue
+        if n < full:
+            acts.append("skip %d of %d %s puts: sector/delta cap" % (full - n, full, parse_occ(c["symbol"])[0]))
+        by_sector[sec] = by_sector.get(sec, 0) + n * one_cash
+        book += n * one_delta
         need = c["strike"] * 100 * n
         broker.trade(c["symbol"], -n, c["bid"], "cash-secured put", mult=100)
         meta[c["symbol"]] = c["bid"]
@@ -475,6 +498,65 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
         acts.append("SELL PUT %s x%d @ %.2f (delta %.2f, %dd, yield %.0f%%/yr, secures $%.0f)" % (
             c["symbol"], n, c["bid"], c["delta"], c["dte"], c["yield"] * 100, need))
     return acts
+
+
+SECTORS = {"banks": ["BAC", "WFC", "C", "JPM"], "fintech": ["SOFI", "NU", "HOOD", "PYPL", "AFRM"],
+           "tech": ["INTC", "CSCO"], "telecom": ["T", "VZ"], "staples": ["KO", "PEP"],
+           "health": ["PFE"], "autos": ["F", "GM"], "transport": ["UBER", "LYFT"]}
+
+
+def sector_of(root, w):
+    """Sector name for a stock (config "sectors" overrides); a stock not listed is its own sector."""
+    for name, members in (w.get("sectors") or SECTORS).items():
+        if root in members:
+            return name
+    return root
+
+
+def sector_exposure(opts, stocks, pend_opts, w):
+    """Cash tied up per sector: short puts (strike x 100), assigned stock, puts still working."""
+    out = {}
+    for s, p in opts.items():
+        if p["qty"] < 0 and parse_occ(s)[2] == "put":
+            sec = sector_of(parse_occ(s)[0], w)
+            out[sec] = out.get(sec, 0) + parse_occ(s)[3] * 100 * -p["qty"]
+    for root, p in stocks.items():
+        if p["qty"] > 0:
+            sec = sector_of(root, w)
+            out[sec] = out.get(sec, 0) + p["avg"] * p["qty"]
+    for s, q in pend_opts.items():
+        if q < 0 and parse_occ(s)[2] == "put":
+            sec = sector_of(parse_occ(s)[0], w)
+            out[sec] = out.get(sec, 0) + parse_occ(s)[3] * 100 * -q
+    return out
+
+
+def book_delta_dollars(mkt, opts, stocks, today):
+    """Long-stock equivalent of what the wheel holds, in dollars: short puts count |delta| x 100 x
+    contracts x price (Black-Scholes from the quote's mid, like the picks), stock counts in full,
+    covered calls subtract their delta."""
+    total = 0.0
+    prices = {}
+    for root, p in stocks.items():
+        if p["qty"] > 0:
+            prices[root] = prices.get(root) or mkt.price(root)
+            total += p["qty"] * prices[root]
+    for s, p in opts.items():
+        if p["qty"] >= 0:
+            continue
+        root, exp, kind, k = parse_occ(s)
+        S = prices.get(root) or mkt.price(root)
+        prices[root] = S
+        bid, ask = mkt.option_quote(s)
+        T = max((exp - today).days, 1) / 365.0
+        mid = (bid + ask) / 2 if bid > 0 and ask > 0 else max(bid, ask)
+        try:
+            iv = implied_vol(mid, S, k, T, kind) if mid > 0 else 0.4
+        except Exception:
+            iv = 0.4
+        d = abs(bs(S, k, T, iv or 0.4, kind)[1])
+        total += (d if kind == "put" else -d) * 100 * -p["qty"] * S
+    return total
 
 
 def guard_problems(opts, stocks, pend, w, cash):
