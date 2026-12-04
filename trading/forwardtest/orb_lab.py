@@ -402,7 +402,69 @@ def report(trades):
     return "\n".join(out)
 
 
+SHADOW_P9 = os.path.join(HERE, "..", "trader", "journal", "shadow_p9.csv")
+
+
+def shadow_p9_report(path=SHADOW_P9, plan_target=1.5, cap=6, fetch=True):
+    """Score the P-9 shadow log (written by the autopilot) with Alpaca bars: every logged
+    breakout is replayed at its own bar with the or-low stop and a 1.5R target, flat by 15:55.
+    Compares what P-9 would take (first `cap` a day) with what it would skip."""
+    import csv
+    if not os.path.exists(path):
+        return "P-9 shadow: no log yet (%s)." % os.path.relpath(path, HERE)
+    with open(path, newline="", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    if not rows:
+        return "P-9 shadow: the log is empty."
+    syms = sorted({r["symbol"] for r in rows})
+    days = sorted({r["date"] for r in rows})
+    if fetch:
+        alpaca_bars.update(syms, days[0], days[-1])
+    sess = {s: dict(sessions(s)) for s in syms}
+    scored = []
+    for r in rows:
+        bars = sess.get(r["symbol"], {}).get(r["date"])
+        h, m = map(int, r["bar_start"].split(":"))
+        k = (h * 60 + m - 570) // 5
+        if not bars or not (0 <= k < 78) or not bars[k] or not all(bars[i] for i in range(N_RANGE)):
+            continue
+        entry = bars[k]["c"]
+        stop = min(bars[i]["l"] for i in range(N_RANGE))
+        risk = entry - stop
+        if risk <= entry * 0.001:
+            continue
+        px, how = exit_trade(bars, k, entry, stop, entry + plan_target * risk, "bracket")
+        scored.append(dict(r, R=(px - entry) / risk - COST * entry / risk, how=how, k=k))
+    take_rows = []
+    for d in days:
+        today = sorted([x for x in scored if x["date"] == d and x["p9"] == "take"], key=lambda x: (x["k"], x["symbol"]))
+        take_rows += today[:cap]
+    skip_rows = [x for x in scored if x["p9"] == "skip"]
+    every = sorted(scored, key=lambda x: (x["date"], x["k"], x["symbol"]))
+    first6 = []
+    for d in days:
+        first6 += [x for x in every if x["date"] == d][:cap]
+
+    def line(label, xs):
+        if not xs:
+            return "  %-36s %4d" % (label, 0)
+        rs = [x["R"] for x in xs]
+        return "  %-36s %4d  avg %+.3fR  total %+6.2fR  win %3.0f%%" % (
+            label, len(rs), statistics.mean(rs), sum(rs), 100 * sum(1 for v in rs if v > 0) / len(rs))
+    out = ["P-9 shadow, %s to %s: %d breakouts logged on %d days, %d scored with Alpaca bars "
+           "(or-low stop, %.1fR target, flat 15:55, costs in)." % (days[0], days[-1], len(rows), len(days),
+                                                                     len(scored), plan_target),
+           line("P-9 would take (first %d a day)" % cap, take_rows),
+           line("P-9 would skip", skip_rows),
+           line("no filter (first %d a day)" % cap, first6),
+           "  Proposal P-9 asks for 30+ 'would take' trades before deciding."]
+    return "\n".join(out)
+
+
 def main():
+    if "--shadow-p9" in sys.argv:
+        print(shadow_p9_report(fetch="--no-fetch" not in sys.argv))
+        return
     cfg = json.load(open(alpaca_bars.CONFIG))
     symbols = cfg["autotrade"]["symbols"]
     trades = build(symbols)
