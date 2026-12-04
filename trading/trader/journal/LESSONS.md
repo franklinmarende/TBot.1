@@ -3,6 +3,16 @@
 Newest first. Each entry has a date, a status (hypothesis / supported / rejected), the evidence
 (trade count, numbers) and what it means for the bot.
 
+## 2026-12-04: P-9 fails its pre-registered out-of-sample test (100 new stocks, 3 years)
+- **Rejected: P-9 (breadth 4+ after 10:00).** On 100 liquid stocks it was not chosen on, in 5 groups
+  of 20, it lost −0.335R a day with the 0.15% stress costs (t −7.86) and −0.137R a day at normal costs
+  (t −3.24). That holds in all groups, years and halves. Its result on the bot's own 20 stocks was
+  overfitting, as the council warned (1 of 8 variants tried).
+- **Supported: the ORB rule itself has no edge** beyond the 20 stocks either. With no filter it lost
+  −0.166R a day at 0.05% costs on the 100 new stocks, even though those stocks are today's survivors,
+  which should flatter a long breakout rule.
+- Meaning: the live bots are a measurement of execution, not a path to profit. Any new idea needs a
+  frozen spec and this kind of out-of-sample test before it trades.
 ## 2026-12-04: 3-year replay of the bot's own rules (orb_lab.py, 5,344 entries)
 - **Supported: the ORB strategy as configured has about zero edge.** With the first 6 trades a day
   at today's sizing, it made +$6.01/day from Feb 2024 to Jun 2025 and lost −$5.61/day from Jul 2025

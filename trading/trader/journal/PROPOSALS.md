@@ -179,6 +179,12 @@ Template:
     - **PASS** if the daily-R t ≥ 2.0 and the average daily R is positive in both halves.
     - **RETIRE** if t < 2.0. The P-9 bot would then be stopped, with your OK.
     - Known bias: the 100 are large today (survivorship), which flatters long breakouts.
+  - RESULT 2026-12-04 (`p9_oos.txt`): **RETIRE.**
+    - Daily R −0.335, t −7.86. Halves −0.363 / −0.308. All 5 groups and all 3 years are negative.
+    - Even at the normal 0.05% costs it is −0.137R/day (t −3.24).
+    - With no filter, these stocks lose −0.166R/day at 0.05%, so P-9 only loses less by trading less.
+    - The +$4.75/day on the bot's own 20 stocks was overfitting.
+    - Retiring the P-9 bot (task "Day Trader Autopilot P-9") needs your OK.
 
 ## P-10 Position size: the $1,500 order cap halves the risk you set  (2026-12-04)
 - Finding, not a change yet: `max_order_usd` 1500 and `max_position_pct` 15% of $10,000 cap

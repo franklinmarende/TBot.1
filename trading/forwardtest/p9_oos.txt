@@ -1,0 +1,21 @@
+P-9 OUT-OF-SAMPLE TEST (pre-registered 2026-12-04). 100 stocks the rule was not chosen on, 5 groups of 20, or-low/1.5R, first 6 a day, 2024-02-01 to 2026-12-03.
+Daily R = average over the 5 groups of each group's summed R that day (0 if no trade).
+
+P-9, costs 0.15% (THE TEST)            days  713 (active  694)  R/day -0.335  t -7.86   disc -0.363  hold -0.308
+P-9, costs 0.05%                       days  713 (active  694)  R/day -0.137  t -3.24   disc -0.140  hold -0.134
+no filter, costs 0.15%                 days  713 (active  713)  R/day -0.578  t -7.37   disc -0.570  hold -0.587
+no filter, costs 0.05%                 days  713 (active  713)  R/day -0.166  t -2.12   disc -0.124  hold -0.208
+
+Each group alone (P-9, costs 0.15%):
+group 1 (AAL, AMAT, BA ...)            days  713 (active  578)  R/day -0.323  t -4.89   disc -0.397  hold -0.251
+group 2 (ABNB, AMGN, BABA ...)         days  713 (active  567)  R/day -0.343  t -5.58   disc -0.380  hold -0.307
+group 3 (ADBE, ANET, BAC ...)          days  713 (active  589)  R/day -0.322  t -5.49   disc -0.401  hold -0.245
+group 4 (ADI, ARM, BIDU ...)           days  713 (active  584)  R/day -0.324  t -5.36   disc -0.352  hold -0.296
+group 5 (AFRM, ASML, BKNG ...)         days  713 (active  567)  R/day -0.362  t -6.00   disc -0.283  hold -0.439
+
+By year (P-9, costs 0.15%):
+  2024  days  231  R/day -0.370  t -5.11
+  2025  days  250  R/day -0.341  t -4.09
+  2026  days  232  R/day -0.293  t -4.69
+
+PRE-REGISTERED DECISION: RETIRE  (t -7.86, needs >= 2.0; halves -0.363 / -0.308, both need > 0)
