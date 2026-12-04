@@ -67,6 +67,15 @@ Template:
 - Status: APPROVED 2026-12-03. Built in `trader-options/options_bots.py` with 17 tests. Running
   in SHADOW mode from 2026-12-03 (Windows task "Options Bots (shadow)", weekdays 16:20 Nairobi).
   Real paper orders wait for the second account. See STRATEGIES.md section 4.
+  - 2026-12-04, your request ("put the options bot on autopilot"): the WHEEL places real paper
+    orders from today's 16:20 run, on account PA3ZVKVCS (the retired P-9 account; keys
+    ALPACA_P9_*).
+    - Gamma scalping is OFF, as the council advised: it loses by design at retail costs.
+    - The $20,000 budget and every wheel limit are unchanged.
+    - Fixed a paper-mode bug first (`78b3a46`): unfilled orders could be placed again.
+    - The Dec 3 shadow positions are archived, not carried over.
+    - The council's caution stands: the wheel earns a premium for taking stock-market risk and is not
+      a proven edge. Judge it against just holding the same stocks.
 
 ## P-6 Shadow-test the momentum example's MACD exit and "> 4% day move" filter  (2026-12-03)
 - Change: run the adapted momentum rules (`momentum_lab.py`, > 4%, entries 9:45–10:30, MACD exits)
