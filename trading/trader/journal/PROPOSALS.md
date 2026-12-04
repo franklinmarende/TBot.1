@@ -209,4 +209,5 @@ Template:
   - Before any live crypto, check whether Alpaca offers it to a Kenya-resident account, and Kenya's tax
     on digital assets.
 - Reopen only if: a frozen crypto rule keeps a holdout average above +0.1R after 0.50% round-trip costs.
-- Status: open (your decision: accept "not now", or still build a shadow-only version)
+- Status: REJECTED for now by you, 2026-12-04 ("not now"). No crypto bot is built or run. Reopen only on
+  the condition above.
