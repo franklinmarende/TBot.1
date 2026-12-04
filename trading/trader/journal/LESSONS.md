@@ -3,6 +3,19 @@
 Newest first. Each entry has a date, a status (hypothesis / supported / rejected), the evidence
 (trade count, numbers) and what it means for the bot.
 
+## 2026-12-04: quant-projects.zip, 50/200 moving-average crossover vs just holding (pre-registered)
+- Tested in its own venv (`C:\Users\frank\quant-projects`, outside this repo), with the pass rule written
+  down first (`PREREG.md` there). Yahoo daily closes 2015 to 2026, cash earns 4%, fees 5 bps a change for
+  SPY and QQQ and 25 bps for BTC-USD (Alpaca taker).
+- **No proven edge on any of the three.** The walk-forward pick (100/250) beat holding on the unseen
+  2022–2026 part for SPY, QQQ and BTC. But every bootstrap interval spans zero, and the wins come from 2–5
+  trades, mostly avoiding 2022.
+- **Supported: just holding was the stronger result.** Full-period CAGR with buy-and-hold was SPY 14.2%,
+  QQQ 18.7% and BTC 58% (Sharpe 0.61 / 0.70 / 0.97). The crossover cuts drawdowns, not risk-adjusted
+  return.
+- Meaning: the bar any bot must clear is an index fund, and the ORB bot (about zero edge) doesn't clear it.
+  The crossover is a drawdown-control idea for a long-term holding, not a trading edge. P-11 (crypto)
+  stays closed.
 ## 2026-12-04: P-9 fails its pre-registered out-of-sample test (100 new stocks, 3 years)
 - **Rejected: P-9 (breadth 4+ after 10:00).** On 100 liquid stocks it was not chosen on, in 5 groups
   of 20, it lost −0.335R a day with the 0.15% stress costs (t −7.86) and −0.137R a day at normal costs
