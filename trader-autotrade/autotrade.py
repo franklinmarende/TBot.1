@@ -188,9 +188,8 @@ def env_value(name):
     """An environment variable. On Windows, fall back to the user's saved variables
     (HKCU\\Environment), so a key set after this process or Task Scheduler started is still found.
     The value is never logged."""
-    v = os.environ.get(name, "")
-    if v or os.name != "nt":
-        return v
+    if name in os.environ or os.name != "nt":      # set in this process (even empty): that wins
+        return os.environ.get(name, "")
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:

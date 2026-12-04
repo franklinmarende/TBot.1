@@ -90,9 +90,8 @@ def log(msg):
 def env_value(name):
     """An environment variable; on Windows also the user's saved one (HKCU\\Environment), so a key
     saved after Task Scheduler started is still found. Never logged."""
-    v = os.environ.get(name, "")
-    if v or os.name != "nt":
-        return v
+    if name in os.environ or os.name != "nt":      # set in this process (even empty): that wins
+        return os.environ.get(name, "")
     try:
         import winreg
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:

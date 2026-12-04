@@ -77,8 +77,10 @@ class Helpers(unittest.TestCase):
 
 class Notify(unittest.TestCase):
     def test_never_raises_and_logs(self):
-        lines, saved = [], (at.log, at.subprocess.run, at.os.name)
+        lines, pushes, saved = [], [], (at.log, at.subprocess.run, at.phone_push)
         at.log = lines.append
+        # never a real phone alert from a test (this one used to reach the owner's phone)
+        at.phone_push = lambda *a, **k: pushes.append(a) or False
 
         def boom(*a, **k):
             raise OSError("no powershell")
@@ -86,8 +88,9 @@ class Notify(unittest.TestCase):
         try:
             at.notify_user("T", "it's down")        # the quote must not break anything
         finally:
-            at.log, at.subprocess.run, _ = saved
+            at.log, at.subprocess.run, at.phone_push = saved
         self.assertTrue(lines[0].startswith("ALERT: T."))
+        self.assertEqual(pushes, [("T", "it's down", "high")])
 
 
 class Phone(unittest.TestCase):
