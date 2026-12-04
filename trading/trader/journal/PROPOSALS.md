@@ -237,3 +237,31 @@ Template:
 - Reopen only if: a frozen crypto rule keeps a holdout average above +0.1R after 0.50% round-trip costs.
 - Status: REJECTED for now by you, 2026-12-04 ("not now"). No crypto bot is built or run. Reopen only on
   the condition above.
+## P-12 Wheel: skip earnings and ex-dividend dates  (2026-12-04, council loop 1, all 4 seats)
+- Change: don't sell a put whose expiry spans the stock's next earnings date. Don't sell a covered
+  call that is in the money across an ex-dividend date, because those get assigned early (T, PFE, KO,
+  BAC and WFC pay dividends).
+- Why: short puts lose most on overnight gaps, and the 3x stop can't fill inside a gap.
+- Timing: puts sold now expire by about Dec 25, before January earnings, so this is needed by about
+  Dec 20.
+- Status: open (needs your OK: it changes entries)
+
+## P-13 Wheel: cap exposure by sector and in total  (2026-12-04, council loop 1, 3 of 4 seats)
+- Change: no more than about 25% of the budget per sector, for example banks (BAC, WFC) or fintech
+  (SOFI, NU, HOOD), plus a cap on total short-put delta.
+- Why: the 12 stocks tend to fall together. With per-stock sizing, about $88k of puts is close to one
+  leveraged long bet on a sell-off.
+- Status: open (needs your OK: it changes sizing)
+
+## P-14 Wheel: success and kill rule, written before results  (2026-12-04, council critique)
+- Proposal: judge the wheel after 3 months against simply holding the same 12 stocks and the CBOE PUT
+  index. Kill it, with your OK, if its paper drawdown passes 15% of the budget ($15k), or if it trails
+  buy-and-hold on a risk-adjusted basis at 3 months.
+- Note: the 3x-premium stop triggers on bid/ask quotes with spreads up to 25%, so it can fire on noise.
+  Paper fills at the quote also flatter results compared with live.
+- Status: open (your decision on the numbers)
+
+## P-15 Keep the stock autopilot running?  (2026-12-04, council loop 1)
+- Both out-of-sample tests failed: P-9 lost on 100 new stocks, and so did plain ORB.
+- Options: (a) keep it, frozen, as a measurement of live fills and slippage; (b) pause its task.
+- Status: open (your decision; nothing is built)
