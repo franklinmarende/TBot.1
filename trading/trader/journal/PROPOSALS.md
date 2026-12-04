@@ -79,6 +79,10 @@ Template:
   - 2026-12-04, your request: wheel `budget_usd` $20,000 → $100,000. Its other limits are percentages or
     multiples and stay. It still sells one put per stock, so with 12 stocks it can tie up only about
     $57–62k at today's prices. The stock autopilot stays at $10,000.
+  - Same day, your OK: per-stock sizing (`20f0b64`). The wheel now sells as many puts on a stock as fit in
+    budget ÷ 12 (about $8,300 each), at least 1, at most 10, and no more than a tenth of the open
+    interest. That's about $85–89k in use at today's prices. Cheap stocks (F, SOFI, NU) get 6–7 puts,
+    so their moves matter more.
 
 ## P-6 Shadow-test the momentum example's MACD exit and "> 4% day move" filter  (2026-12-03)
 - Change: run the adapted momentum rules (`momentum_lab.py`, > 4%, entries 9:45–10:30, MACD exits)
