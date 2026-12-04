@@ -244,14 +244,16 @@ Template:
 - Why: short puts lose most on overnight gaps, and the 3x stop can't fill inside a gap.
 - Timing: puts sold now expire by about Dec 25, before January earnings, so this is needed by about
   Dec 20.
-- Status: open (needs your OK: it changes entries)
+- Status: APPROVED 2026-12-04. Being built after today's first wheel session. Earnings dates are estimated from
+  each company's SEC earnings filings, and ex-dividend dates come from Alpaca's corporate actions.
 
 ## P-13 Wheel: cap exposure by sector and in total  (2026-12-04, council loop 1, 3 of 4 seats)
 - Change: no more than about 25% of the budget per sector, for example banks (BAC, WFC) or fintech
   (SOFI, NU, HOOD), plus a cap on total short-put delta.
 - Why: the 12 stocks tend to fall together. With per-stock sizing, about $88k of puts is close to one
   leveraged long bet on a sell-off.
-- Status: open (needs your OK: it changes sizing)
+- Status: APPROVED and applied 2026-12-04 (`57eb250`). `max_sector_pct` is 25 and `max_delta_pct` is 30. Neither binds at
+  today's prices (fintech about $22k, book delta about $18k). They bite in a sell-off.
 
 ## P-14 Wheel: success and kill rule, written before results  (2026-12-04, council critique)
 - Proposal: judge the wheel after 3 months against simply holding the same 12 stocks and the CBOE PUT
