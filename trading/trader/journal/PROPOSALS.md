@@ -76,6 +76,9 @@ Template:
     - The Dec 3 shadow positions are archived, not carried over.
     - The council's caution stands: the wheel earns a premium for taking stock-market risk and is not
       a proven edge. Judge it against just holding the same stocks.
+  - 2026-12-04, your request: wheel `budget_usd` $20,000 → $100,000. Its other limits are percentages or
+    multiples and stay. It still sells one put per stock, so with 12 stocks it can tie up only about
+    $57–62k at today's prices. The stock autopilot stays at $10,000.
 
 ## P-6 Shadow-test the momentum example's MACD exit and "> 4% day move" filter  (2026-12-03)
 - Change: run the adapted momentum rules (`momentum_lab.py`, > 4%, entries 9:45–10:30, MACD exits)

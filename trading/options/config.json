@@ -22,7 +22,7 @@
       "UBER",
       "WFC"
     ],
-    "budget_usd": 20000,
+    "budget_usd": 100000,
     "delta_min": 0.15,
     "delta_max": 0.3,
     "dte_min": 7,
