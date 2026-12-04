@@ -168,7 +168,7 @@ def main(argv=None):
     cfg, auto = at.load_config()
 
     bot_syms = {s for _, s, _ in lg["buys"]}
-    by = fills_for(at.Alpaca(bool(cfg.get("paper", True))), day, bot_syms) if bot_syms else {}
+    by = fills_for(at.make_api(cfg), day, bot_syms) if bot_syms else {}
     trades = [trade_row(day, s, by.get(s, []), lg["passes"].get(s), t)
               for t, s, _ in lg["buys"]]
     rewrite_csv(os.path.join(jdir, "trades.csv"), TRADE_FIELDS, trades, day)
