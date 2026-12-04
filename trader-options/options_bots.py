@@ -369,9 +369,22 @@ class PaperBroker:
 
 
 # ---------------------------------------------------------------- wheel
-def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
-    """One turn of the wheel. Returns a list of action strings."""
+def make_events(mkt, w):
+    """P-12 earnings / ex-dividend dates (events.py), or None when the gate is off."""
+    if not w.get("earnings_gate", True):
+        return None
+    sys.path.insert(0, HERE)
+    import events
+    ua = (read_json("trader/config.json", {}) or {}).get("sec_user_agent") or w.get("sec_user_agent") or ""
+    return events.Events(ua, alpaca_http=getattr(mkt, "http", None))
+
+
+def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False, events_src=None):
+    """One turn of the wheel. Returns a list of action strings. events_src: P-12 dates (or None)."""
     acts = []
+    if events_src is not None:
+        sys.path.insert(0, HERE)
+        import events as ev
     pos = broker.positions()
     opts = {s: p for s, p in pos.items() if p.get("mult") == 100}
     stocks = {s: p for s, p in pos.items() if p.get("mult", 1) == 1}
@@ -436,6 +449,11 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
             continue
         S = mkt.price(root)
         best = pick(mkt.chain(root, "call", w["dte_min"], w["dte_max"], today), S, w, today, min_strike=p["avg"])
+        if best and events_src is not None and w.get("exdiv_gate", True):
+            why = ev.call_blocked(events_src.info(root, today), today, best["exp"])
+            if why:
+                acts.append("skip %s covered call: %s" % (root, why))
+                best = None
         if best:
             n = p["qty"] // 100
             broker.trade(best["symbol"], -n, best["bid"], "covered call", mult=100)
@@ -463,6 +481,12 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
         except BotError as e:
             acts.append("skip %s: %s" % (root, e))
             continue
+        if best and events_src is not None:
+            why = ev.put_blocked(events_src.info(root, today), today, best["exp"],
+                                 int(w.get("earnings_buffer_days", 7)), w.get("earnings_unknown", "skip"))
+            if why:
+                acts.append("skip %s: %s" % (root, why))
+                continue
         if best:
             best["S"] = S
             cands.append(best)
@@ -793,7 +817,7 @@ def cycle(force_wheel=False):
                 elif stop:
                     acts = ["kill switch on: no new wheel trades"]
                 elif force_wheel or time.time() - st.get("last_run", 0) >= b["run_every_minutes"] * 60:
-                    acts = wheel_cycle(mkt, broker, st, b, today, now_m, close_m)
+                    acts = wheel_cycle(mkt, broker, st, b, today, now_m, close_m, events_src=make_events(mkt, b))
                     st["last_run"] = time.time()
                 else:
                     acts = []
