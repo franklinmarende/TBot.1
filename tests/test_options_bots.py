@@ -127,14 +127,16 @@ class Wheel(unittest.TestCase):
     def test_assignment_then_covered_call_above_cost(self):
         self.run_once()
         put = next(s for s in self.st["positions"] if s.startswith("F"))
+        sold = -self.st["positions"][put]["qty"]                         # per-stock sizing: may be > 1
         root, exp, _, k = ob.parse_occ(put)
         self.m.prices["F"] = k - 1.0                                     # finishes in the money
         acts = ob.wheel_cycle(self.m, self.b, self.st, W, exp, 16 * 60 + 5, 16 * 60, after_close=True)
         self.assertTrue(any(a.startswith("ASSIGNED F") for a in acts), acts)
-        self.assertEqual(self.st["positions"]["F"]["qty"], 100)
+        self.assertEqual(self.st["positions"]["F"]["qty"], 100 * sold)
         acts = ob.wheel_cycle(self.m, self.b, self.st, dict(W, symbols=[]), exp, 11 * 60, 16 * 60)
         calls = [s for s in self.st["positions"] if s.startswith("F") and len(s) > 15 and ob.parse_occ(s)[2] == "call"]
         self.assertEqual(len(calls), 1, acts)
+        self.assertEqual(-self.st["positions"][calls[0]]["qty"], sold)  # one call per 100 shares
         self.assertGreaterEqual(ob.parse_occ(calls[0])[3], k)
 
 
@@ -249,6 +251,31 @@ class Keys(unittest.TestCase):
             with self.assertRaises(ob.BotError) as e:
                 ob.make_clients(cfg)
         self.assertIn("NOPE_KEY", str(e.exception))
+
+
+class Sizing(unittest.TestCase):
+    """Per-stock sizing (2026-12-04): several puts on a cheap stock, at least one on a dear one."""
+
+    def test_put_contracts_rules(self):
+        w = dict(ob.DEFAULTS["wheel"], max_contracts=10)
+        self.assertEqual(ob.put_contracts(1100, 100000, 8333, w), 7)          # cheap stock: 7 puts
+        self.assertEqual(ob.put_contracts(9400, 100000, 8333, w), 1)          # dearer than the share: 1
+        self.assertEqual(ob.put_contracts(9400, 9000, 8333, w), 0)            # no room left for one
+        self.assertEqual(ob.put_contracts(1100, 3000, 8333, w), 2)            # budget left caps it
+        self.assertEqual(ob.put_contracts(500, 100000, 8333, dict(w, max_contracts=5)), 5)
+        self.assertEqual(ob.put_contracts(1100, 100000, 8333, w, open_interest=30), 3)   # a tenth of OI
+
+    def test_wheel_sizes_within_budget(self):
+        m = FakeMarket({"F": 11.5, "T": 27.0})
+        st = {}
+        b = ob.ShadowBroker(st)
+        w = dict(W, budget_usd=10000)                                 # 5,000 a stock
+        acts = ob.wheel_cycle(m, b, st, w, TODAY, 11 * 60, 16 * 60)
+        qty = {ob.parse_occ(s)[0]: -p["qty"] for s, p in st["positions"].items()}
+        secured = sum(ob.parse_occ(s)[3] * 100 * -p["qty"] for s, p in st["positions"].items())
+        self.assertGreater(qty.get("F", 0), 1, acts)                  # several puts on the cheap stock
+        self.assertLessEqual(secured, w["budget_usd"])
+        self.assertTrue(any(" x%d @" % qty["F"] in a for a in acts), acts)
 
 
 class Alerts(unittest.TestCase):

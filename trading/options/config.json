@@ -23,6 +23,8 @@
       "WFC"
     ],
     "budget_usd": 100000,
+    "max_per_symbol_usd": 0,
+    "max_contracts": 10,
     "delta_min": 0.15,
     "delta_max": 0.3,
     "dte_min": 7,

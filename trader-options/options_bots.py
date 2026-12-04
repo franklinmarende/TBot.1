@@ -56,6 +56,8 @@ DEFAULTS = {
         "budget_usd": 20000, "delta_min": 0.15, "delta_max": 0.30, "dte_min": 7, "dte_max": 21,
         "open_interest_min": 100, "yield_min": 0.04, "yield_max": 1.0, "score_min": 0.05,
         "max_spread_pct": 25, "take_profit_pct": 50, "stop_loss_multiple": 3.0, "run_every_minutes": 30,
+        "max_per_symbol_usd": 0,    # 0 = budget / number of symbols
+        "max_contracts": 10,        # per order
     },
     "gamma": {
         "enabled": True, "underlying": "SPY", "dte_min": 30, "dte_max": 60, "open_interest_min": 100,
@@ -441,16 +443,32 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
             continue
         if best:
             cands.append(best)
+    per_symbol = float(w.get("max_per_symbol_usd") or 0) or w["budget_usd"] / max(1, len(w["symbols"]))
     for c in sorted(cands, key=lambda c: -c["score"]):
-        need = c["strike"] * 100
-        if need > room:
+        n = put_contracts(c["strike"] * 100, room, per_symbol, w, c.get("oi", 0))
+        if n < 1:
             continue
-        broker.trade(c["symbol"], -1, c["bid"], "cash-secured put", mult=100)
+        need = c["strike"] * 100 * n
+        broker.trade(c["symbol"], -n, c["bid"], "cash-secured put", mult=100)
         meta[c["symbol"]] = c["bid"]
         room -= need
-        acts.append("SELL PUT %s @ %.2f (delta %.2f, %dd, yield %.0f%%/yr, secures $%.0f)" % (
-            c["symbol"], c["bid"], c["delta"], c["dte"], c["yield"] * 100, need))
+        acts.append("SELL PUT %s x%d @ %.2f (delta %.2f, %dd, yield %.0f%%/yr, secures $%.0f)" % (
+            c["symbol"], n, c["bid"], c["delta"], c["dte"], c["yield"] * 100, need))
     return acts
+
+
+def put_contracts(cash_per_contract, room, per_symbol, w, open_interest=0):
+    """How many puts to sell on one stock (sizing added 2026-12-04, owner's OK):
+    as many as fit in the per-stock share of the budget (budget / number of stocks unless
+    max_per_symbol_usd is set), but at least 1 when the budget still has room for one, never more
+    than the budget left, max_contracts, or a tenth of the open interest."""
+    if cash_per_contract <= 0 or cash_per_contract > room:
+        return 0
+    n = max(1, int(per_symbol // cash_per_contract))
+    n = min(n, int(room // cash_per_contract), int(w.get("max_contracts") or 10))
+    if open_interest:
+        n = min(n, max(1, int(open_interest) // 10))
+    return max(n, 0)
 
 
 def pick(chain, S, w, today, min_strike=None):
