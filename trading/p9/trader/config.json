@@ -1,5 +1,5 @@
 {
-  "label": "Autopilot P-9",
+  "label": "Autopilot P-9 (RETIRED: PA3ZVKVCS now belongs to the options wheel)",
   "alpaca_key_env": "ALPACA_P9_API_KEY",
   "alpaca_secret_env": "ALPACA_P9_SECRET_KEY",
   "refuse_accounts": [
@@ -29,7 +29,7 @@
   "pdt_guard": true,
   "sec_user_agent": "Franklin Marende franklin@example.com",
   "autotrade": {
-    "enabled": true,
+    "enabled": false,
     "live_acknowledged": false,
     "symbols": [
       "TSLA",

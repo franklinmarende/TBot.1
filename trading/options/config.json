@@ -1,13 +1,30 @@
 {
-  "mode": "shadow",
-  "forbid_accounts": ["PA3ZEPONQ"],
+  "mode": "paper",
+  "alpaca_key_env": "ALPACA_P9_API_KEY",
+  "alpaca_secret_env": "ALPACA_P9_SECRET_KEY",
+  "forbid_accounts": [
+    "PA3ZEPONQ"
+  ],
   "loop_every_seconds": 60,
   "wheel": {
     "enabled": true,
-    "symbols": ["F", "SOFI", "BAC", "INTC", "T", "PFE", "KO", "CSCO", "NU", "HOOD", "UBER", "WFC"],
+    "symbols": [
+      "F",
+      "SOFI",
+      "BAC",
+      "INTC",
+      "T",
+      "PFE",
+      "KO",
+      "CSCO",
+      "NU",
+      "HOOD",
+      "UBER",
+      "WFC"
+    ],
     "budget_usd": 20000,
     "delta_min": 0.15,
-    "delta_max": 0.30,
+    "delta_max": 0.3,
     "dte_min": 7,
     "dte_max": 21,
     "open_interest_min": 100,
@@ -20,7 +37,7 @@
     "run_every_minutes": 30
   },
   "gamma": {
-    "enabled": true,
+    "enabled": false,
     "underlying": "SPY",
     "dte_min": 30,
     "dte_max": 60,
