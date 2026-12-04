@@ -66,7 +66,7 @@
     "mc_exit_search": true,
     "mc_stops": ["or-low"],
     "mc_targets": ["1R", "1.5R", "2R"],
-    "p9_mode": "shadow",
+    "p9_mode": "off",
     "p9_min_breakout_time": "10:00",
     "p9_min_breadth": 4,
     "min_sim_p_target": 0.0,

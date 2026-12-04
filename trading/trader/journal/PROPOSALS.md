@@ -184,7 +184,11 @@ Template:
     - Even at the normal 0.05% costs it is −0.137R/day (t −3.24).
     - With no filter, these stocks lose −0.166R/day at 0.05%, so P-9 only loses less by trading less.
     - The +$4.75/day on the bot's own 20 stocks was overfitting.
-    - Retiring the P-9 bot (task "Day Trader Autopilot P-9") needs your OK.
+    - RETIRED 2026-12-04 with your OK, before it ever traded:
+      - the Windows task "Day Trader Autopilot P-9" is disabled, not deleted;
+      - account PA3ZVKVCS is flat;
+      - the original bot's `p9_mode` is "off".
+      The code, `trading/p9` and the ALPACA_P9_* keys stay for any future second-account test.
 
 ## P-10 Position size: the $1,500 order cap halves the risk you set  (2026-12-04)
 - Finding, not a change yet: `max_order_usd` 1500 and `max_position_pct` 15% of $10,000 cap
