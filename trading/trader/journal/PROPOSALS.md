@@ -189,3 +189,24 @@ Template:
 - Recommendation: (a) until 30 trades show a positive edge (P-1). Bigger size doesn't fix a
   zero edge.
 - Status: open (your call)
+
+## P-11 Crypto bot with the same rules: the council says don't build it  (2026-12-04)
+- Request: a third bot for crypto that follows the stock autopilot's rules.
+- Evidence (`trading/forwardtest/crypto_lab.py`, Alpaca crypto 5-minute bars, Jan 2024 – Dec 2026, BTC
+  ETH SOL DOGE LTC AVAX LINK XRP, opening range anchored at 9:30 New York, 00:00 UTC and 08:00 UTC):
+  - It loses before crypto fees. At stock-level 0.05% costs the holdout is −0.15R a trade (New York
+    anchor) and −0.28R (00:00 UTC).
+  - Alpaca's fees (0.25% taker / 0.15% maker a side) cost 0.5–1.0R a trade, because stops are only
+    0.5–1% away. At taker fees it is −0.5R to −1.4R a trade. All 8 coins lose under every anchor, target
+    and stop. At the bot's $50 risk that is about −$25 a trade, or −$75 to −$150 a day, 7 days a week.
+  - Alpaca crypto has no bracket orders, so stops would live on the home PC around the clock.
+- Council (4 seats, unanimous): don't build it, on paper or live. A 30-day shadow logger was rated the
+  weakest option by all four seats, its author included.
+- If you want crypto anyway:
+  - Holding crypto is an investing decision, not a day-trading bot.
+  - A slower daily-trend rule could be backtested offline, no earlier than month 2, judged against just
+    holding BTC. The 8 coins move together, so they count as about one asset.
+  - Before any live crypto, check whether Alpaca offers it to a Kenya-resident account, and Kenya's tax
+    on digital assets.
+- Reopen only if: a frozen crypto rule keeps a holdout average above +0.1R after 0.50% round-trip costs.
+- Status: open (your decision: accept "not now", or still build a shadow-only version)
