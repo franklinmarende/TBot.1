@@ -114,7 +114,7 @@ class CycleModes(unittest.TestCase):
         tmp = tempfile.mkdtemp()
         with mock.patch.object(at, "load_config", lambda: ({"paper": True, "no_entries_before": "09:45",
                                                            "max_trades_per_day": 6}, auto)), \
-                mock.patch.object(at, "Alpaca", lambda paper: api), \
+                mock.patch.object(at, "make_api", lambda cfg: api), \
                 mock.patch.object(at, "ny_now", lambda: datetime.datetime(2026, 12, 4, 10, 25)), \
                 mock.patch.object(at, "today_state", lambda today: state), \
                 mock.patch.object(at, "write_json", lambda *a, **k: None), \

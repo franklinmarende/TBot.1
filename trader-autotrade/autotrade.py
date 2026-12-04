@@ -184,13 +184,29 @@ def step(script, *args, timeout=900):
 
 # ---------------------------------------------------------------- Alpaca
 
+def env_value(name):
+    """An environment variable. On Windows, fall back to the user's saved variables
+    (HKCU\\Environment), so a key set after this process or Task Scheduler started is still found.
+    The value is never logged."""
+    v = os.environ.get(name, "")
+    if v or os.name != "nt":
+        return v
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            return str(winreg.QueryValueEx(k, name)[0] or "")
+    except OSError:
+        return ""
+
+
 class Alpaca:
-    def __init__(self, paper):
-        self.key = os.environ.get("ALPACA_API_KEY", "")
-        self.secret = os.environ.get("ALPACA_SECRET_KEY", "")
+    def __init__(self, paper, key_env="ALPACA_API_KEY", secret_env="ALPACA_SECRET_KEY"):
+        self.key = env_value(key_env)
+        self.secret = env_value(secret_env)
         if not self.key or not self.secret:
-            raise AutoError("set ALPACA_API_KEY and ALPACA_SECRET_KEY as environment variables "
-                            "(see the SKILL.md). Never put them in a file in this repo or in a chat.")
+            raise AutoError("set %s and %s as environment variables "
+                            "(see the SKILL.md). Never put them in a file in this repo or in a chat."
+                            % (key_env, secret_env))
         self.base = PAPER_URL if paper else LIVE_URL
         self.paper = paper
 
@@ -257,6 +273,29 @@ class Alpaca:
         if ti.get("stop_loss_stop_price"):
             body["stop_loss"] = {"stop_price": str(ti["stop_loss_stop_price"])}
         return self.call("POST", "/v2/orders", body)
+
+
+_ACCOUNTS_OK = set()
+
+
+def make_api(cfg):
+    """The Alpaca client for this project folder. Keys come from the environment variables named by
+    "alpaca_key_env" / "alpaca_secret_env" in config.json (default ALPACA_API_KEY /
+    ALPACA_SECRET_KEY), so a second bot can trade a second paper account. If "refuse_accounts"
+    lists account numbers, the keys must not open one of them: checked once per process."""
+    key_env = cfg.get("alpaca_key_env") or "ALPACA_API_KEY"
+    secret_env = cfg.get("alpaca_secret_env") or "ALPACA_SECRET_KEY"
+    api = Alpaca(bool(cfg.get("paper", True)), key_env, secret_env)
+    refuse = {str(x).strip() for x in cfg.get("refuse_accounts") or [] if str(x).strip()}
+    if refuse:
+        tag = (api.base, key_env, hash(api.key))
+        if tag not in _ACCOUNTS_OK:
+            num = str(api.account().get("account_number") or "")
+            if not num or num in refuse:
+                raise AutoError("the keys in %s / %s open account %s, which this bot must not trade "
+                                "(refuse_accounts in %s)" % (key_env, secret_env, num or "unknown", CONFIG))
+            _ACCOUNTS_OK.add(tag)
+    return api
 
 
 def wait_fill(api, oid, seconds=20):
@@ -633,7 +672,7 @@ def cycle(dry=False):
                         "Both are needed to trade real money.")
     if not auto.get("enabled") and not dry:
         raise AutoError('"autotrade.enabled" is false in %s. Set it to true, or use --dry-run.' % CONFIG)
-    api = Alpaca(paper)
+    api = make_api(cfg)
     now = ny_now()
     today = now.strftime("%Y-%m-%d")
     st = today_state(today)
@@ -806,9 +845,22 @@ def phone_push(title, body, priority="high"):
         return False
 
 
+def labelled(title):
+    try:
+        label = str((read_json(CONFIG, {}) or {}).get("label") or "").strip()
+    except Exception:
+        label = ""
+    if not label:
+        return title
+    return title.replace("Autopilot", label, 1) if "Autopilot" in title else "%s: %s" % (label, title)
+
+
 def notify_user(title, body, priority="high"):
     """Log an ALERT line, push it to the phone (if set up) and show a Windows notification
-    (a msg.exe pop-up if that fails). Never raises: an alert must not stop the bot."""
+    (a msg.exe pop-up if that fails). Never raises: an alert must not stop the bot.
+    A "label" in config.json (for example "Autopilot P-9") replaces "Autopilot" in the title,
+    so alerts from a second bot can be told apart."""
+    title = labelled(title)
     log("ALERT: %s. %s" % (title, body))
     phone_push(title, body, priority)
     if os.name != "nt":
@@ -874,7 +926,7 @@ def day_summary():
     """One end-of-day alert: trades taken and the account's P&L for the day. Never raises."""
     try:
         cfg, _ = load_config()
-        acct = Alpaca(bool(cfg.get("paper", True))).account()
+        acct = make_api(cfg).account()
         pnl = float(acct.get("equity") or 0) - float(acct.get("last_equity") or 0)
         traded = _traded_today()
         notify_user("Autopilot day over: %s$%.2f" % ("+" if pnl >= 0 else "-", abs(pnl)),
@@ -957,7 +1009,11 @@ def cmd_check(a):
         cfg.get("budget"), cfg.get("max_loss_per_trade_usd"), cfg.get("max_daily_loss_usd"),
         cfg.get("max_trades_per_day"), cfg.get("flat_by", "15:55")))
     print("kill switch: %s" % ("ON (trader/STOP exists)" if os.path.exists(STOP_FILE) else "off"))
-    api = Alpaca(paper)
+    print("keys:     %s / %s%s" % (cfg.get("alpaca_key_env") or "ALPACA_API_KEY",
+                                   cfg.get("alpaca_secret_env") or "ALPACA_SECRET_KEY",
+                                   ("   refuses: " + ", ".join(cfg["refuse_accounts"])) if cfg.get("refuse_accounts") else ""))
+    print("label:    %s   P-9: %s" % (cfg.get("label") or "Autopilot", auto.get("p9_mode")))
+    api = make_api(cfg)
     acct = api.account()
     print("alpaca:   %s, cash $%s, status %s" % (acct.get("account_number"), acct.get("cash"), acct.get("status")))
     c = api.clock()
@@ -972,7 +1028,7 @@ def cmd_check(a):
 
 def cmd_flatten(a):
     cfg, _ = load_config()
-    api = Alpaca(bool(cfg.get("paper", True)))
+    api = make_api(cfg)
     st = today_state(ny_now().strftime("%Y-%m-%d"))
     left = flatten(api, st, "by hand")
     if left:

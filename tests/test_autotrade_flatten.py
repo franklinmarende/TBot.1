@@ -126,10 +126,10 @@ class CycleAfterFlatBy(Base):
     anything is still open."""
 
     def run_cycle(self, api):
-        saved = {k: getattr(at, k) for k in ("load_config", "Alpaca", "ny_now", "today_state",
+        saved = {k: getattr(at, k) for k in ("load_config", "make_api", "ny_now", "today_state",
                                               "write_json", "sync_portfolio", "session_times")}
         at.load_config = lambda: ({"paper": True}, dict(at.DEFAULTS, enabled=True))
-        at.Alpaca = lambda paper: api
+        at.make_api = lambda cfg: api
         at.ny_now = lambda: datetime.datetime(2026, 12, 1, 15, 56)
         at.today_state = lambda today: {"date": today, "traded": ["AMD"], "skipped": {}, "daily_scan": False}
         at.write_json = lambda *a, **k: None
