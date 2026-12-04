@@ -251,6 +251,71 @@ class Keys(unittest.TestCase):
         self.assertIn("NOPE_KEY", str(e.exception))
 
 
+class Alerts(unittest.TestCase):
+    """Phone alerts (2026-12-04): paper mode only, one per action, errors once a day."""
+
+    def setUp(self):
+        from unittest import mock
+        self.sent = []
+        self.p = [mock.patch.object(ob, "phone_push", lambda t, b, pr="default": self.sent.append((t, b, pr)) or True),
+                  mock.patch.object(ob, "log")]
+        for p in self.p:
+            p.start()
+        ob._ALERTED.clear()
+        del ob._TRADES_TODAY[:]
+        self.paper = dict(ob.DEFAULTS, mode="paper")
+
+    def tearDown(self):
+        for p in self.p:
+            p.stop()
+
+    def test_shadow_sends_nothing(self):
+        ob.notify("wheel", ["SELL PUT F261211P00011000 @ 0.20"], dict(ob.DEFAULTS, mode="shadow"), TODAY)
+        self.assertEqual(self.sent, [])
+
+    def test_alerts_off_sends_nothing(self):
+        ob.notify("wheel", ["SELL PUT F261211P00011000 @ 0.20"], dict(self.paper, alerts=False), TODAY)
+        self.assertEqual(self.sent, [])
+
+    def test_one_alert_per_action_and_skips_are_quiet(self):
+        acts = ["SELL PUT F261211P00011000 @ 0.20 (delta -0.25)", "skip T: no quote",
+                "STOP LOSS F261211P00011000: sold 0.20, bought back 0.65"]
+        n = ob.notify("wheel", acts, self.paper, TODAY)
+        self.assertEqual(n, 2)
+        self.assertEqual([s[2] for s in self.sent], ["default", "high"])
+        self.assertTrue(all(s[0] == "Options wheel [PAPER]" for s in self.sent))
+        self.assertEqual(len(ob._TRADES_TODAY), 2)
+
+    def test_same_error_alerts_once_a_day(self):
+        for _ in range(5):
+            ob.notify("wheel", ["ERROR: cannot reach Alpaca"], self.paper, TODAY)
+        ob.notify("wheel", ["ERROR: cannot reach Alpaca"], self.paper, TODAY + datetime.timedelta(1))
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(ob._TRADES_TODAY, [])
+
+    def test_day_summary_flags_long_options(self):
+        from unittest import mock
+
+        class B:
+            def positions(self):
+                return {"F261211P00011000": {"qty": -2, "avg": 0.2, "mult": 100},
+                        "T261211C00030000": {"qty": 1, "avg": 0.5, "mult": 100},
+                        "KO": {"qty": 100, "avg": 60.0, "mult": 1}}
+
+            def pending(self):
+                return {"BAC261218P00045000": -1}
+        with mock.patch.object(ob, "load_config", lambda: self.paper), \
+                mock.patch.object(ob, "make_clients", lambda cfg: (None, lambda st: B())):
+            ob.day_summary()
+        title, body, pr = self.sent[-1]
+        self.assertEqual(title, "Options wheel day over [PAPER]")
+        self.assertIn("Short puts 2 (secures $2200)", body)
+        self.assertIn("KO 100", body)
+        self.assertIn("Open orders: 1", body)
+        self.assertTrue(body.startswith("CHECK: long options T261211C00030000"))
+        self.assertEqual(pr, "high")
+
+
 class PaperGuard(unittest.TestCase):
     class Http:
         def __init__(self, num):

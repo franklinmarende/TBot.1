@@ -47,6 +47,8 @@ DEFAULTS = {
     # environment variables that hold the paper account's keys (mode "paper")
     "alpaca_key_env": "ALPACA_OPTIONS_API_KEY",
     "alpaca_secret_env": "ALPACA_OPTIONS_SECRET_KEY",
+    # phone alerts (ntfy, same AUTOPILOT_NTFY_TOPIC as the autopilot), paper mode only
+    "alerts": True,
     "loop_every_seconds": 60,
     "wheel": {
         "enabled": True,
@@ -628,8 +630,92 @@ def cycle(force_wheel=False):
         for a in acts:
             log("%s [%s] %s" % (name.upper(), broker.name, a))
         write_json(path, st)
+        notify(name, acts, cfg, today)
         out[name] = acts
     return clock, out
+
+
+# ---------------------------------------------------------------- phone alerts
+_ALERTED = set()        # (day, text) of errors already sent, so a repeating error alerts once a day
+_TRADES_TODAY = []      # alert-worthy actions this process saw, for the day summary
+
+URGENT_PREFIXES = ("ERROR", "STOP LOSS", "ASSIGNED", "CALLED AWAY", "kill switch")
+
+
+def phone_push(title, body, priority="default"):
+    """ntfy push to the phone when AUTOPILOT_NTFY_TOPIC is set (the autopilot's topic).
+    Only the alert text is sent. Never raises and never logs the topic."""
+    topic = env_value("AUTOPILOT_NTFY_TOPIC").strip()
+    if not topic:
+        return False
+    server = (env_value("AUTOPILOT_NTFY_SERVER") or "https://ntfy.sh").rstrip("/")
+    req = urllib.request.Request(
+        "%s/%s" % (server, urllib.parse.quote(topic, safe="")), data=str(body)[:1000].encode("utf-8"),
+        method="POST", headers={"Title": str(title).encode("ascii", "replace").decode()[:120],
+                                "Priority": priority, "Tags": "money_with_wings"})
+    try:
+        urllib.request.urlopen(req, timeout=10).read()
+        return True
+    except Exception as e:
+        log("  phone alert not sent: %s" % type(e).__name__)
+        return False
+
+
+def notify(name, acts, cfg, today):
+    """One phone alert per wheel action in paper mode: puts sold, covered calls, take-profits,
+    stop-losses, assignments. "skip" lines are not sent; an error or the kill-switch notice is sent
+    once a day. Shadow mode sends nothing."""
+    if cfg.get("mode") != "paper" or not cfg.get("alerts", True):
+        return 0
+    sent = 0
+    for a in acts:
+        if a.startswith("skip "):
+            continue
+        urgent = a.startswith(URGENT_PREFIXES)
+        if a.startswith(("ERROR", "kill switch")):
+            key = (today.isoformat(), a[:120])
+            if key in _ALERTED:
+                continue
+            _ALERTED.add(key)
+        else:
+            _TRADES_TODAY.append(a)
+        phone_push("Options %s [PAPER]" % name, a[:300], "high" if urgent else "default")
+        sent += 1
+    return sent
+
+
+def alert_error(msg):
+    """A cycle-level error (keys, network, account guard) in paper mode: alert once a day."""
+    try:
+        cfg = load_config()
+        notify("bots", ["ERROR: %s" % msg], cfg, ny_now().date())
+    except Exception:
+        pass
+
+
+def day_summary():
+    """End-of-session alert in paper mode: actions today, what the account holds, open orders."""
+    try:
+        cfg = load_config()
+        if cfg.get("mode") != "paper" or not cfg.get("alerts", True):
+            return False
+        _, broker_for = make_clients(cfg)
+        b = broker_for({})
+        pos, pend = b.positions(), b.pending()
+        puts = sum(-p["qty"] for s, p in pos.items() if p.get("mult") == 100 and p["qty"] < 0 and parse_occ(s)[2] == "put")
+        calls = sum(-p["qty"] for s, p in pos.items() if p.get("mult") == 100 and p["qty"] < 0 and parse_occ(s)[2] == "call")
+        secured = sum(parse_occ(s)[3] * 100 * -p["qty"] for s, p in pos.items()
+                      if p.get("mult") == 100 and p["qty"] < 0 and parse_occ(s)[2] == "put")
+        stock = ", ".join("%s %d" % (s, p["qty"]) for s, p in pos.items() if p.get("mult", 1) == 1) or "none"
+        long_opts = [s for s, p in pos.items() if p.get("mult") == 100 and p["qty"] > 0]
+        body = "%d action(s) today. Short puts %d (secures $%.0f), short calls %d. Stock: %s. Open orders: %d." % (
+            len(_TRADES_TODAY), puts, secured, calls, stock, len(pend))
+        if long_opts:
+            body = "CHECK: long options %s (the wheel should only be short). " % ", ".join(long_opts) + body
+        return phone_push("Options wheel day over [PAPER]", body, "high" if long_opts else "default")
+    except Exception as e:
+        log("  options day summary not sent: %s" % e)
+        return False
 
 
 def cmd_run(a):
@@ -638,15 +724,18 @@ def cmd_run(a):
             clock, _ = cycle()
         except BotError as e:
             log("ERROR: %s" % e)
+            alert_error(str(e))
             clock = {"is_open": True}
         except Exception as e:                       # never let one bad cycle kill the loop
             log("ERROR (unexpected): %s: %s" % (type(e).__name__, e))
+            alert_error("%s: %s" % (type(e).__name__, e))
             clock = {"is_open": True}
         if not a.loop:
             return 0
         now = ny_now()
         if not clock.get("is_open") and now.hour * 60 + now.minute >= 16 * 60 + 15:
             log("session over; options bots exit until the next run")
+            day_summary()
             return 0
         time.sleep(load_config()["loop_every_seconds"] if clock.get("is_open") else 300)
 
