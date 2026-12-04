@@ -137,7 +137,8 @@ Template:
   or-low/1R vs 2R plans is tracked separately.
 - Risk: low. A wider stop means fewer shares per trade at the same max loss, but the $1,500
   order cap already decides the size in 87% of trades.
-- Status: open (needs your OK: it changes exits)
+- Status: APPROVED and applied 2026-12-04 (`67755b3`). `mc_stops` is now ["or-low"]. Read each cycle
+  from config, so it applies from the 2026-12-04 session.
 
 ## P-9 Only take breakouts after 10:00, when 4+ of the 20 stocks have broken out  (2026-12-04)
 - Change (entries): two new conditions before vetting a breakout.
@@ -160,7 +161,11 @@ Template:
   30+ trades, and compare with the trades the bot actually takes.
 - Risk: t is only 1.2–1.6 and 8 combinations were tried, so this may be luck. Fewer trades
   means slower data.
-- Status: open (needs your OK: it changes entries; suggested as a shadow test first)
+- Status: APPROVED 2026-12-04 as a SHADOW test (`d94e888`, `be08ae8`, 11 tests).
+  - `p9_mode` is "shadow": the bot logs what P-9 would take or skip (log lines "P-9 SHADOW" and
+    `journal/shadow_p9.csv`) and trades exactly as before. The new code loads at the 16:15 start.
+  - `orb_lab.py --shadow-p9` scores the log on Alpaca bars, and the nightly review reports it.
+  - Decide after 30+ "would take" trades. Switching it on (`p9_mode` "on") needs your OK.
 
 ## P-10 Position size: the $1,500 order cap halves the risk you set  (2026-12-04)
 - Finding, not a change yet: `max_order_usd` 1500 and `max_position_pct` 15% of $10,000 cap
