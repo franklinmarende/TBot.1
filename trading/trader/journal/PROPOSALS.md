@@ -21,6 +21,10 @@ Template:
   (pred < −0.05, −0.05 to 0, > 0). If the higher buckets don't realize better, the gate has no signal.
 - Risk: none until it's applied.
 - Status: open
+- Evidence 2026-12-04 (`orb_lab.py`, 3 years of 5-minute bars): the past-R gate as built has no
+  predictive power. Entries it passes: +0.005R a trade (holdout −0.030R). Entries it skips: +0.009R
+  (holdout +0.029R). The trades it skips do no worse, so it only cuts the number of trades. P-9
+  tests a filter that did help in both halves.
 
 ## P-2 Make the close-out wait for cancels and keep going after one failure  (2026-12-01)
 - Change (bug fix, code): in `autotrade.py` `flatten()`, after cancelling a symbol's open orders,
@@ -72,6 +76,10 @@ Template:
 - How we'd know: 30+ shadow trades with average R > 0.05 and PF > 1.2. Then propose it for paper.
 - Risk: none while it's in shadow.
 - Status: open
+- Evidence 2026-12-04 (`orb_lab.py`): on the bot's own ORB entries over 3 years, the MACD(13,21)
+  exit is worse than a bracket (−0.005R vs +0.011R a trade; holdout −0.019R vs −0.017R). A "> 4% on
+  the day" filter helped in both halves (+0.104R / +0.022R a trade), but with few trades (488 in
+  3 years). The MACD-exit part of P-6 is not supported. The > 4% filter part is still worth shadowing.
 
 ## P-7 Put the entry window back to 10:30  (2026-12-03)
 - Change: `no_entries_after` 12:00 → 10:30. You widened it on 2026-12-03.
@@ -115,3 +123,51 @@ Template:
   - Live check before the Dec 3 open: all 20 symbols passed the news gate. GOOGL ("capital") and
     COIN ("halt") would have been skipped under the old rule.
   - How we'd know it worked: "news check failed" under 5% of gate stops in `gates.csv`.
+
+## P-8 Drop the midpoint stop (or-mid) from the exit search  (2026-12-04)
+- Change: `autotrade.mc_stops` ["or-low", "or-mid"] → ["or-low"]. The Monte Carlo search would
+  still choose the target (1R / 1.5R / 2R), but always with the stop at the range low.
+- Evidence (`orb_lab.py`, Alpaca 5-minute bars Feb 2024 – Dec 2026, 20 symbols, 5,344 entries):
+  or-mid is worse than or-low with every target, in both halves. With a 1.5R target, the
+  holdout (Jul 2025 on) is −0.059R vs −0.017R per trade. With the bot's first 6 trades a day,
+  that's −$9.67/day vs −$5.61/day. The search picked or-mid for TSLA and HOOD on Dec 3.
+- Expected effect: about +0.03R to +0.04R per trade on the trades where it would have picked
+  or-mid. Fewer trades get skipped for a "stop too tight" plan.
+- How we'd know it worked: after 30 trades, no or-mid plans in `trades.csv`, and the R of
+  or-low/1R vs 2R plans is tracked separately.
+- Risk: low. A wider stop means fewer shares per trade at the same max loss, but the $1,500
+  order cap already decides the size in 87% of trades.
+- Status: open (needs your OK: it changes exits)
+
+## P-9 Only take breakouts after 10:00, when 4+ of the 20 stocks have broken out  (2026-12-04)
+- Change (entries): two new conditions before vetting a breakout.
+  - (a) The breakout bar closes after 10:00 ET.
+  - (b) At least 4 of the 20 symbols have closed above their own opening range by then. That is
+    market breadth, known in real time.
+  - New settings `autotrade.min_breakout_time` "10:00" and `autotrade.min_breadth` 4, both off by
+    default.
+- Evidence (`orb_lab.py` section 6, first 6 trades a day, today's sizing):
+  | Rule set | Discovery (Feb 2024 – Jun 2025) | Holdout (Jul 2025 – Dec 2026) |
+  |---|---|---|
+  | Today's rules | +$6.01/day | −$5.61/day |
+  | (a) + (b) | +$5.46/day (t 1.6) | +$4.75/day (t 1.2) |
+  - It was the only combination of the 8 tried that is positive in both halves.
+  - The pattern behind it: days with 1–5 breakouts lose about −0.2 to −0.45R a trade, and days with
+    10+ win. The first breakout of the day loses in both halves (−0.06R / −0.11R).
+- Expected effect: about half as many trades (1,657 vs 3,507 over 3 years, about 2.4 a day),
+  each slightly positive instead of about zero.
+- How we'd know it worked: run it in shadow first (log what (a)+(b) would have taken) for
+  30+ trades, and compare with the trades the bot actually takes.
+- Risk: t is only 1.2–1.6 and 8 combinations were tried, so this may be luck. Fewer trades
+  means slower data.
+- Status: open (needs your OK: it changes entries; suggested as a shadow test first)
+
+## P-10 Position size: the $1,500 order cap halves the risk you set  (2026-12-04)
+- Finding, not a change yet: `max_order_usd` 1500 and `max_position_pct` 15% of $10,000 cap
+  every order at $1,500. In 87% of backtest entries that cap, not the $50 max loss, decides the
+  size, so the average risk is $26 a trade. Live on Dec 3 it was $26–38.
+- Options: (a) leave it. (b) Raise `max_order_usd` / `max_position_pct` (for example $3,000 /
+  30%) so the $50 max loss decides. That about doubles dollar results, good or bad.
+- Recommendation: (a) until 30 trades show a positive edge (P-1). Bigger size doesn't fix a
+  zero edge.
+- Status: open (your call)

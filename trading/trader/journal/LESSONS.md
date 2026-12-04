@@ -3,6 +3,23 @@
 Newest first. Each entry has a date, a status (hypothesis / supported / rejected), the evidence
 (trade count, numbers) and what it means for the bot.
 
+## 2026-12-04: 3-year replay of the bot's own rules (orb_lab.py, 5,344 entries)
+- **Supported: the ORB strategy as configured has about zero edge.** With the first 6 trades a day
+  at today's sizing, it made +$6.01/day from Feb 2024 to Jun 2025 and lost −$5.61/day from Jul 2025
+  to Dec 2026. Over 3 years that's +$74 in total. The 5 live trades so far (all winners) are not
+  representative.
+- **Supported: the or-mid stop is worse than or-low** with every target, in both halves (P-8).
+- **Supported: the target size hardly matters** (1R, 1.5R, 2R and 3R are all within ±0.01R).
+  Break-even stops, trailing stops and a MACD exit don't help.
+- **Supported: the time machine's past-R gate doesn't predict anything.** The trades it skips do
+  as well as the ones it passes (P-1).
+- **Hypothesis: breadth matters.** The first breakout of the day loses in both halves. Waiting for
+  10:00 and 4+ breakouts among the 20 was positive in both halves (+$5.46 / +$4.75 a day), but
+  t is only 1.2–1.6 (P-9).
+- **Rejected: picking symbols by their past results.** The 10 best symbols of the first half did
+  no better in the second half (−0.008R vs −0.026R).
+- Sizing: the $1,500 order cap decides the size in 87% of entries, so the average risk is $26, not
+  $50 (P-10).
 ## 2026-12-03: first session under the new settings (3 trades, +$68.24, avg +0.69R)
 - **AMD:** 3 sh, entry $477.60, **target hit** at $491.37 (or-low/1R plan), +$41.31, +1.09R.
   Predicted sim −0.03R, target 28%.
