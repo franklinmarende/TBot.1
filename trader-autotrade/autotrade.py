@@ -32,6 +32,7 @@ in this repo, never in a chat.
 Standard library only. Python 3.8+. Not financial advice.
 """
 import argparse
+import csv
 import datetime
 import http.client
 import json
@@ -49,6 +50,7 @@ PACK = os.path.dirname(HERE)  # the folder that holds trader-scanner, trader-new
 PY = sys.executable or "python3"
 
 CONFIG = "trader/config.json"
+P9_LOG = "trader/journal/shadow_p9.csv"
 STATE = "trader/state/autotrade.json"
 LOG = "trader/state/autotrade.log"
 STOP_FILE = "trader/STOP"
@@ -74,6 +76,13 @@ DEFAULTS = {
     "min_sim_p_target": 0.0,        # Monte Carlo: min share of runs that reach the target
     "loop_every_seconds": 60,
     "outage_alert_minutes": 5,      # Windows alert when Alpaca is unreachable this long in market hours
+    # P-9 breadth filter: take a breakout only if its bar closes after p9_min_breakout_time
+    # and at least p9_min_breadth of the scanned symbols had broken out by then.
+    # "off" = ignore it, "shadow" = only log what it would do (trader/journal/shadow_p9.csv),
+    # "on" = skip the breakouts that fail it.
+    "p9_mode": "off",
+    "p9_min_breakout_time": "10:00",
+    "p9_min_breadth": 4,
 }
 
 PAPER_URL = "https://paper-api.alpaca.markets"
@@ -533,6 +542,53 @@ def mc_pick_exit(sym, auto):
     return best[3], best[0]
 
 
+P9_HEADER = ["date", "symbol", "bar_start", "bar_close", "breadth", "p9", "why",
+             "price", "or_high", "or_low"]
+
+
+def p9_check(hit, all_hits, auto):
+    """P-9 breadth filter for one breakout. -> (passes, breadth, reason it fails or "").
+    breadth = how many of the scanned symbols had broken out by this hit's bar, itself included:
+    known in real time, because every hit's bar has closed by the time the scan reports it."""
+    start = hhmm(hit["bar_start"])
+    breadth = sum(1 for h in all_hits if h.get("bar_start") and hhmm(h["bar_start"]) <= start)
+    closes = start + 5
+    t_min = hhmm(auto.get("p9_min_breakout_time") or "10:00")
+    n_min = int(auto.get("p9_min_breadth") or 0)
+    why = []
+    if closes <= t_min:
+        why.append("breakout bar closed %s, not after %s" % (fmt_hhmm(closes), fmt_hhmm(t_min)))
+    if breadth < n_min:
+        why.append("%d broken out by then, needs %d" % (breadth, n_min))
+    return not why, breadth, "; ".join(why)
+
+
+def p9_record(st, today, all_hits, auto):
+    """Log once per breakout per day what P-9 would do, to the log and P9_LOG. Never trades."""
+    seen = st.setdefault("p9", {})
+    rows = []
+    for h in all_hits:
+        sym = h.get("symbol")
+        if not sym or sym in seen or not h.get("bar_start"):
+            continue
+        ok, breadth, why = p9_check(h, all_hits, auto)
+        seen[sym] = "take" if ok else "skip"
+        rows.append([today, sym, h["bar_start"], fmt_hhmm(hhmm(h["bar_start"]) + 5), breadth,
+                     seen[sym], why, h.get("price"), h.get("or_high"), h.get("or_low")])
+        log("P-9 %s: %s %s (bar %s, breadth %d)%s" % (
+            str(auto.get("p9_mode")).upper(), sym, "would take" if ok else "would skip",
+            h["bar_start"], breadth, (": " + why) if why else ""))
+    if rows:
+        new = not os.path.exists(P9_LOG)
+        os.makedirs(os.path.dirname(P9_LOG), exist_ok=True)
+        with open(P9_LOG, "a", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(P9_HEADER)
+            w.writerows(rows)
+    return rows
+
+
 def place_one(api, st, dry):
     """budget -> risk -> ticket -> Alpaca. Returns True when an order went in."""
     code, _ = step("trader-budget/size.py", "--write")
@@ -636,7 +692,14 @@ def cycle(dry=False):
         write_json(STATE, st)
         return "wait", "scan did not write today's watchlist (as_of %s); not trading off an old one" % (
             wl.get("as_of") or "missing")
-    hits = [h for h in wl.get("hits", []) if h["symbol"] not in st["traded"]
+    all_hits = wl.get("hits", [])
+    p9_mode = str(auto.get("p9_mode") or "off")
+    if p9_mode in ("shadow", "on"):
+        try:
+            p9_record(st, today, all_hits, auto)
+        except (OSError, ValueError, KeyError) as e:
+            log("P-9 log failed: %s" % e)
+    hits = [h for h in all_hits if h["symbol"] not in st["traded"]
             and h["symbol"] not in st["skipped"]]
     if not hits:
         write_json(STATE, st)
@@ -644,6 +707,12 @@ def cycle(dry=False):
 
     for h in hits[: int(auto["max_candidates_per_cycle"])]:
         sym = h["symbol"]
+        if p9_mode == "on" and h.get("bar_start"):
+            p9_ok, _, p9_why = p9_check(h, all_hits, auto)
+            if not p9_ok:
+                log("SKIP %s: P-9: %s" % (sym, p9_why))
+                st["skipped"][sym] = "P-9: " + p9_why
+                continue
         ok, why = vet(sym, auto, cfg)
         if not ok:
             log("SKIP %s: %s" % (sym, why))
