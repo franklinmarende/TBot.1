@@ -206,7 +206,48 @@ def build(symbols):
                 trades.append(t)
     trades.sort(key=lambda t: (t["d"], t["slot"], t["sym"]))
     add_past_R(trades, "or-low/1.5R")
+    # breadth: how many of the symbols had broken out by this trade's bar (known in real time)
+    byd = collections.defaultdict(list)
+    for t in trades:
+        byd[t["d"]].append(t)
+    for ts in byd.values():
+        for t in ts:
+            t["breadth"] = sum(1 for x in ts if x["slot"] <= t["slot"])
     return trades
+
+
+def bot_days(trades, keep, plan, cap=6):
+    """What the bot would actually take: per day, the first `cap` trades in entry order that pass
+    `keep`. -> [(day, R, dollars at today's sizing)]."""
+    byd = collections.defaultdict(list)
+    for t in trades:
+        if plan in t["R"] and keep(t):
+            byd[t["d"]].append(t)
+    out = []
+    for d in sorted(byd):
+        for t in sorted(byd[d], key=lambda t: (t["slot"], t["sym"]))[:cap]:
+            out.append((d, t["R"][plan], t["R"][plan] * t.get("risk_usd", 0.0)))
+    return out
+
+
+def bot_row(label, rows):
+    if not rows:
+        return "%-44s %6d" % (label, 0)
+    r_day, usd_day = collections.defaultdict(float), collections.defaultdict(float)
+    for d, r, u in rows:
+        r_day[d] += r
+        usd_day[d] += u
+    dr = list(r_day.values())
+    t = st_t(dr)
+    return "%-44s %6d %+7.3f %+7.3f %+6.2f %+8.2f %+9.0f" % (
+        label, len(rows), statistics.mean(r for _, r, _ in rows), statistics.mean(dr), t,
+        statistics.mean(usd_day.values()), sum(usd_day.values()))
+
+
+def st_t(xs):
+    if len(xs) < 3 or statistics.stdev(xs) == 0:
+        return 0.0
+    return statistics.mean(xs) / (statistics.stdev(xs) / math.sqrt(len(xs)))
 
 
 def add_past_R(trades, plan, lookback=60):
@@ -340,6 +381,24 @@ def report(trades):
         p("5. SIZING with today's limits ($%.0f max loss, $%.0f max order): the $%.0f order cap decides "
           "the size in %d of %d trades (%.0f%%); average dollars at risk %.2f, not $%.0f."
           % (MAX_LOSS, MAX_ORDER, MAX_ORDER, cap, len(sized), 100 * cap / len(sized), avg_risk, MAX_LOSS))
+    p("")
+    p("6. WHAT THE BOT WOULD TAKE: the first 6 trades a day in entry order, dollars at today's sizing")
+    p("%-44s %6s %7s %7s %6s %8s %9s" % ("", "trades", "R/trd", "R/day", "t/day", "$/day", "$ total"))
+    cands = [
+        ("today's rules, or-low/1.5R", lambda t: True, "or-low/1.5R"),
+        ("today's rules, or-mid/1.5R", lambda t: True, "or-mid/1.5R"),
+        ("breakout after 10:00", lambda t: t["slot"] > 5, "or-low/1.5R"),
+        ("4+ of the 20 broke out by then", lambda t: t["breadth"] >= 4, "or-low/1.5R"),
+        ("4+ broke out AND after 10:00", lambda t: t["breadth"] >= 4 and t["slot"] > 5, "or-low/1.5R"),
+        ("QQQ above its open", lambda t: t["qqq_up"] is True, "or-low/1.5R"),
+        ("day move >= +4%", lambda t: t["day_chg"] >= 4, "or-low/1.5R"),
+        ("TM past R >= -0.10 (today's gate)", lambda t: t["tm_n"] >= 20 and t["tm_R"] >= -0.10, "or-low/1.5R"),
+    ]
+    for name, f, plan in cands:
+        rows = bot_days(trades, f, plan)
+        p(bot_row(name + "  [all]", rows))
+        p(bot_row("    discovery", [x for x in rows if x[0] <= SPLIT]))
+        p(bot_row("    holdout", [x for x in rows if x[0] > SPLIT]))
     return "\n".join(out)
 
 
