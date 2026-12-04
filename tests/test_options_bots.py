@@ -176,6 +176,81 @@ class Gamma(unittest.TestCase):
         self.assertTrue(acts[0].startswith("CLOSE STRADDLE (kill switch)"), acts)
 
 
+class SlowBroker(ob.ShadowBroker):
+    """Like paper mode when limit orders sit unfilled: trade() only adds a working order."""
+    name = "paper"
+
+    def __init__(self, st):
+        super().__init__(st)
+        self.working, self.sent = {}, []
+
+    def pending(self):
+        return dict(self.working)
+
+    def trade(self, sym, qty, price, note, mult=1):
+        self.working[sym] = self.working.get(sym, 0) + qty
+        self.sent.append((sym, qty, note))
+        return price
+
+
+class PendingOrders(unittest.TestCase):
+    """Paper-mode bug fix (2026-12-04): an unfilled order must not be placed again."""
+
+    def setUp(self):
+        self.m = FakeMarket({"F": 11.5, "T": 27.0})
+
+    def test_unfilled_put_is_not_sold_again_and_counts_against_budget(self):
+        st = {}
+        b = SlowBroker(st)
+        ob.wheel_cycle(self.m, b, st, W, TODAY, 11 * 60, 16 * 60)
+        first = list(b.sent)
+        self.assertTrue(first)
+        ob.wheel_cycle(self.m, b, st, W, TODAY, 11 * 60 + 30, 16 * 60)
+        self.assertEqual(b.sent, first)                     # nothing new while they are working
+        roots = [ob.parse_occ(s)[0] for s, _, _ in b.sent]
+        self.assertEqual(len(roots), len(set(roots)))
+        secured = sum(ob.parse_occ(s)[3] * 100 for s, q, _ in b.sent if q < 0)
+        self.assertLessEqual(secured, W["budget_usd"])
+
+    def test_working_buyback_is_not_sent_twice(self):
+        st = {}
+        filled = ob.ShadowBroker(st)
+        ob.wheel_cycle(self.m, filled, st, dict(W, symbols=["F"]), TODAY, 11 * 60, 16 * 60)
+        sym = next(iter(st["positions"]))
+        self.m.over[sym] = (0.01, 0.02)                     # premium decayed: take profit
+        b = SlowBroker(st)
+        ob.wheel_cycle(self.m, b, st, dict(W, symbols=[]), TODAY, 11 * 60, 16 * 60)
+        ob.wheel_cycle(self.m, b, st, dict(W, symbols=[]), TODAY, 11 * 60 + 30, 16 * 60)
+        buybacks = [x for x in b.sent if x[0] == sym and x[1] > 0]
+        self.assertEqual(len(buybacks), 1)
+
+    def test_shadow_has_nothing_pending(self):
+        self.assertEqual(ob.ShadowBroker({}).pending(), {})
+
+
+class Keys(unittest.TestCase):
+    def setUp(self):
+        import os
+        self.os = os
+
+    def test_configured_key_names(self):
+        from unittest import mock
+        env = {"ALPACA_P9_API_KEY": "k9", "ALPACA_P9_SECRET_KEY": "s9"}
+        cfg = dict(ob.DEFAULTS, mode="paper", alpaca_key_env="ALPACA_P9_API_KEY",
+                   alpaca_secret_env="ALPACA_P9_SECRET_KEY")
+        with mock.patch.dict(self.os.environ, env), mock.patch.object(ob, "env_value", self.os.environ.get):
+            mkt, _ = ob.make_clients(cfg)
+        self.assertEqual((mkt.http.key, mkt.http.secret), ("k9", "s9"))
+
+    def test_missing_paper_keys_name_the_variables(self):
+        from unittest import mock
+        cfg = dict(ob.DEFAULTS, mode="paper", alpaca_key_env="NOPE_KEY", alpaca_secret_env="NOPE_SECRET")
+        with mock.patch.object(ob, "env_value", lambda n: ""):
+            with self.assertRaises(ob.BotError) as e:
+                ob.make_clients(cfg)
+        self.assertIn("NOPE_KEY", str(e.exception))
+
+
 class PaperGuard(unittest.TestCase):
     class Http:
         def __init__(self, num):

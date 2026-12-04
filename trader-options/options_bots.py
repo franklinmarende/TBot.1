@@ -44,6 +44,9 @@ R_FREE = 0.04
 DEFAULTS = {
     "mode": "shadow",
     "forbid_accounts": ["PA3ZEPONQ"],
+    # environment variables that hold the paper account's keys (mode "paper")
+    "alpaca_key_env": "ALPACA_OPTIONS_API_KEY",
+    "alpaca_secret_env": "ALPACA_OPTIONS_SECRET_KEY",
     "loop_every_seconds": 60,
     "wheel": {
         "enabled": True,
@@ -80,6 +83,20 @@ def log(msg):
     os.makedirs(os.path.dirname(LOG), exist_ok=True)
     with open(LOG, "a", encoding="utf-8") as f:
         f.write(line + "\n")
+
+
+def env_value(name):
+    """An environment variable; on Windows also the user's saved one (HKCU\\Environment), so a key
+    saved after Task Scheduler started is still found. Never logged."""
+    v = os.environ.get(name, "")
+    if v or os.name != "nt":
+        return v
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as k:
+            return str(winreg.QueryValueEx(k, name)[0] or "")
+    except OSError:
+        return ""
 
 
 def read_json(path, default=None):
@@ -262,6 +279,10 @@ class ShadowBroker:
     def positions(self):
         return self.st["positions"]
 
+    def pending(self):
+        """Shadow fills are immediate, so nothing is ever waiting."""
+        return {}
+
     def trade(self, sym, qty, price, note, mult=1):
         """qty > 0 buys, < 0 sells. mult=100 for options. Returns the fill price."""
         pos = self.st["positions"].get(sym, {"qty": 0, "avg": 0.0, "mult": mult})
@@ -310,6 +331,19 @@ class PaperBroker:
             out[p["symbol"]] = {"qty": int(float(p["qty"])), "avg": float(p["avg_entry_price"]), "mult": mult}
         return out
 
+    def pending(self):
+        """Open (unfilled) orders: symbol -> signed quantity still working (+ buy, - sell).
+        A limit order at the bid can sit unfilled for a while; without this the next cycle
+        would place the same order again or close a position twice."""
+        out = {}
+        for o in self.http.call("GET", TRADE_PAPER + "/v2/orders?status=open&limit=500"):
+            left = float(o.get("qty") or 0) - float(o.get("filled_qty") or 0)
+            if left <= 0:
+                continue
+            q = int(round(left)) * (1 if o.get("side") == "buy" else -1)
+            out[o["symbol"]] = out.get(o["symbol"], 0) + q
+        return out
+
     def trade(self, sym, qty, price, note, mult=1):
         self.n += 1
         body = {"symbol": sym, "qty": str(abs(qty)), "side": "buy" if qty > 0 else "sell", "type": "limit",
@@ -350,10 +384,11 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
         stocks = {s: p for s, p in pos.items() if p.get("mult", 1) == 1}
     if after_close:
         return acts
+    pend = broker.pending()                                    # orders still working (paper mode)
 
     # 2. manage open short options: take profit / stop loss
     for sym, p in list(opts.items()):
-        if p["qty"] >= 0:
+        if p["qty"] >= 0 or sym in pend:                       # a buy-back is already working
             continue
         prem = meta.get(sym, p["avg"])
         bid, ask = mkt.option_quote(sym)
@@ -371,7 +406,8 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
 
     # 3. covered calls on assigned stock
     for root, p in stocks.items():
-        if p["qty"] < 100 or any(parse_occ(s)[0] == root and parse_occ(s)[2] == "call" for s in opts):
+        if p["qty"] < 100 or any(parse_occ(s)[0] == root and parse_occ(s)[2] == "call"
+                                 for s in list(opts) + [s for s in pend if len(s) > 15]):
             continue
         S = mkt.price(root)
         best = pick(mkt.chain(root, "call", w["dte_min"], w["dte_max"], today), S, w, today, min_strike=p["avg"])
@@ -386,8 +422,10 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
         return acts
     used = sum(parse_occ(s)[3] * 100 * -p["qty"] for s, p in opts.items() if p["qty"] < 0 and parse_occ(s)[2] == "put")
     used += sum(p["avg"] * p["qty"] for p in stocks.values() if p["qty"] > 0)
+    pend_opts = {s: q for s, q in pend.items() if len(s) > 15}    # OCC symbols; stock tickers are short
+    used += sum(parse_occ(s)[3] * 100 * -q for s, q in pend_opts.items() if q < 0 and parse_occ(s)[2] == "put")
     room = w["budget_usd"] - used
-    busy = {parse_occ(s)[0] for s in opts} | set(stocks)
+    busy = {parse_occ(s)[0] for s in opts} | {parse_occ(s)[0] for s in pend_opts} | set(stocks)
     cands = []
     for root in w["symbols"]:
         if root in busy:
@@ -533,10 +571,12 @@ def gamma_cycle(mkt, broker, st, g, today, force_exit=False):
 
 # ---------------------------------------------------------------- runner
 def make_clients(cfg):
-    okey, osec = os.environ.get("ALPACA_OPTIONS_API_KEY", ""), os.environ.get("ALPACA_OPTIONS_SECRET_KEY", "")
+    kname = cfg.get("alpaca_key_env") or "ALPACA_OPTIONS_API_KEY"
+    sname = cfg.get("alpaca_secret_env") or "ALPACA_OPTIONS_SECRET_KEY"
+    okey, osec = env_value(kname), env_value(sname)
     if cfg["mode"] == "paper":
         if not (okey and osec):
-            raise BotError('mode "paper" needs ALPACA_OPTIONS_API_KEY / ALPACA_OPTIONS_SECRET_KEY for a separate paper account')
+            raise BotError('mode "paper" needs %s / %s for a separate paper account' % (kname, sname))
         http = Http(okey, osec)
         return Market(http), (lambda st: PaperBroker(http, cfg))
     if cfg["mode"] != "shadow":
@@ -618,7 +658,20 @@ def cmd_once(a):
 
 def cmd_status(a):
     cfg = load_config()
-    print("mode: %s   kill switch: %s" % (cfg["mode"], "ON" if os.path.exists(STOP_FILE) else "off"))
+    print("mode: %s   kill switch: %s   wheel: %s   gamma: %s" % (
+        cfg["mode"], "ON" if os.path.exists(STOP_FILE) else "off",
+        "on" if cfg["wheel"].get("enabled") else "off", "on" if cfg["gamma"].get("enabled") else "off"))
+    if cfg["mode"] == "paper":
+        _, broker_for = make_clients(cfg)
+        b = broker_for({})                                   # checks the account guard first
+        acct = b.http.call("GET", TRADE_PAPER + "/v2/account")
+        print("account: %s (%s), cash $%s, options level %s" % (
+            acct.get("account_number"), acct.get("status"), acct.get("cash"), acct.get("options_trading_level")))
+        print("positions:")
+        for s, p in b.positions().items():
+            print("  %-22s qty %+d  avg %.2f" % (s, p["qty"], p["avg"]))
+        print("open orders:", ", ".join("%s %+d" % kv for kv in b.pending().items()) or "none")
+        return 0
     for name in ("wheel", "gamma"):
         st = read_json(os.path.join(STATE_DIR, "%s.json" % name), {}) or {}
         print("\n%s: realized $%.2f, %d fills" % (name, st.get("realized", 0.0), len(st.get("fills", []))))
