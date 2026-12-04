@@ -3,6 +3,30 @@
 Newest first. Each entry has a date, a status (hypothesis / supported / rejected), the evidence
 (trade count, numbers) and what it means for the bot.
 
+## 2026-12-03: first session under the new settings (3 trades, +$68.24, avg +0.69R)
+- **AMD:** 3 sh, entry $477.60, **target hit** at $491.37 (or-low/1R plan), +$41.31, +1.09R.
+  Predicted sim −0.03R, target 28%.
+- **INTC:** 24 sh, entry $62.27, flat by close $62.62, +$8.50, +0.27R. Predicted −0.03R, target 32%.
+- **QCOM:** 9 sh, entry $166.88, flat by close $168.93, +$18.43, +0.71R. Predicted +0.06R, target 17%.
+- **Running totals (n=5, all closed):** 5 wins / 0 losses, total +$121.60, avg realized +0.81R vs
+  avg predicted sim −0.02R (gap +0.83R). Profit factor undefined (no losers). Exits: 4 flat by
+  close, 1 target, 0 stops. Under the new settings only: 3 trades, +$68.24, avg +0.69R.
+- **Hypothesis (n=5, still means nothing):** realized R keeps beating the prediction by ~0.8R.
+  Both trading days were up days, and no trade has hit its stop yet. The first losing day will
+  tell more than more winners. Predicted-R buckets wait for 10+ trades.
+- **Note:** 2 of 3 plans were the new or-low/1R exit (the Monte Carlo grid picks it), so targets
+  are closer: AMD reached one. Track 1R vs 2R plans separately once there are enough.
+- **Gates:** only the time machine's past-R gate stopped anything today (TSLA −0.12, HOOD −0.16,
+  MRVL −0.12, all just under −0.10). "news check failed" was 0 of 3 stops (0%) on the first day
+  after P-3. All-time it's 2 of 11 (18%), all from Dec 1. P-3 on track; judge after more days.
+- **Reliability (supported):** 0 errors, all positions flat after the close, no open orders
+  (checked on Alpaca at review time). The P-2 close-out fix is now on `main` (`671fd5e`) and
+  closed INTC and QCOM cleanly on its first live run.
+- **Options shadow (day 1):** wheel sold 4 puts (INTC 57P, BAC 45P, WFC 78P, NU 11.5P), $239
+  premium, securing $19,150 in total, nearly 2× the $10,000 budget; fine for shadow, but a real
+  second account would need that much cash. Gamma bought a SPY 735 straddle (Jan 15) for $3,282,
+  hedged −20 SPY at $740.56, marked −$142.80. No realized P&L yet.
+
 ## 2026-12-03: settings change (your decision), so compare results before and after it
 - Budget $4,500 → **$10,000**. Trades a day 3 → **6**. Orders a day 10 → 20.
 - Max loss per trade $30 → **$50**. Max daily loss $150 → **$300** (6 full stop-outs).

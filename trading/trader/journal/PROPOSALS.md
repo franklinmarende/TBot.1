@@ -38,6 +38,8 @@ Template:
   `C:\Users\frank\day-trader-skill-flatten`), with 7 new tests. Not merged into `main` yet, so the
   scheduled bot still runs the old close-out. The 15:50 close-out time was not changed, because it's
   a setting.
+  - Nightly review 2026-12-03: `671fd5e` is now on `main`. First live run closed INTC and QCOM
+    with no errors. Keep counting sessions toward the 20-session check.
 
 ## P-5 Paper-test Alpaca's options-wheel and gamma-scalping bots, kept apart from the autopilot  (2026-12-02)
 - What they are (read from GitHub 2026-12-02):
