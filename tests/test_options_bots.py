@@ -278,6 +278,92 @@ class Sizing(unittest.TestCase):
         self.assertTrue(any(" x%d @" % qty["F"] in a for a in acts), acts)
 
 
+class Guard(unittest.TestCase):
+    """Checks against Alpaca's own records (2026-12-04): a breach blocks new orders."""
+    W = dict(ob.DEFAULTS["wheel"], budget_usd=10000)
+
+    def test_clean_book_passes(self):
+        opts = {"F261211P00011000": {"qty": -5, "avg": 0.2, "mult": 100}}
+        self.assertEqual(ob.guard_problems(opts, {}, {}, self.W, 1000000), [])
+
+    def test_long_option_is_flagged(self):
+        opts = {"F261211P00011000": {"qty": 1, "avg": 0.2, "mult": 100}}
+        self.assertIn("long option", ob.guard_problems(opts, {}, {}, self.W, None)[0])
+
+    def test_exposure_over_budget_counts_working_puts(self):
+        opts = {"F261211P00011000": {"qty": -5, "avg": 0.2, "mult": 100}}      # $5,500
+        pend = {"T261211P00027000": -2}                                         # +$5,400
+        self.assertTrue(any("over the" in p for p in ob.guard_problems(opts, {}, pend, self.W, None)))
+
+    def test_new_put_on_a_held_stock(self):
+        opts = {"F261211P00011000": {"qty": -1, "avg": 0.2, "mult": 100}}
+        pend = {"F261218P00010500": -1}
+        self.assertTrue(any("already held: F" in p for p in ob.guard_problems(opts, {}, pend, self.W, None)))
+
+    def test_cash_must_cover_assignment(self):
+        opts = {"F261211P00011000": {"qty": -5, "avg": 0.2, "mult": 100}}
+        self.assertTrue(any("does not cover" in p for p in ob.guard_problems(opts, {}, {}, self.W, 1000)))
+
+    def test_guard_blocks_new_puts_but_not_exits(self):
+        m = FakeMarket({"F": 11.5, "T": 27.0})
+        st = {}
+        b = SlowBroker(st)
+        b.cash = lambda: 100.0                                    # can't cover anything
+        st["positions"]["F261211P00011000"] = {"qty": -2, "avg": 0.5, "mult": 100}
+        acts = ob.wheel_cycle(m, b, st, W, TODAY, 11 * 60, 16 * 60)
+        self.assertTrue(acts[0].startswith("GUARD: no new orders"), acts)
+        self.assertFalse(any(q < 0 for _, q, _ in b.sent), b.sent)        # no new put sold
+
+
+class PaperEvents(unittest.TestCase):
+    def test_assignment_expiry_and_own_buyback(self):
+        st, meta = {}, {"F261211P00011000": 0.2, "T261211P00027000": 0.3, "BAC261211P00045000": 0.4}
+        held = {"F261211P00011000": {"qty": -2, "mult": 100}, "T261211P00027000": {"qty": -1, "mult": 100},
+                "BAC261211P00045000": {"qty": -1, "mult": 100}}
+        self.assertEqual(ob.paper_events(st, held, {}, meta), [])            # first look: nothing to report
+        st["closed_by_bot"] = ["BAC261211P00045000"]                         # we bought this one back
+        stocks = {"F": {"qty": 200, "avg": 11.0, "mult": 1}}
+        acts = ob.paper_events(st, {}, stocks, meta)
+        self.assertTrue(any(a.startswith("ASSIGNED F: put F261211P00011000 x2, now hold 200") for a in acts), acts)
+        self.assertTrue(any(a.startswith("CLOSED by Alpaca (expired or assigned) T261211P00027000") for a in acts), acts)
+        self.assertFalse(any("BAC" in a for a in acts), acts)
+        self.assertEqual(st["closed_by_bot"], [])
+        acts = ob.paper_events(st, {}, {}, meta)
+        self.assertEqual(acts, ["CALLED AWAY F: shares 200 -> 0"])
+
+
+class KillSwitch(unittest.TestCase):
+    def test_stop_file_means_no_wheel_orders(self):
+        import os, shutil, tempfile
+        from unittest import mock
+        tmp = tempfile.mkdtemp()
+        cwd = os.getcwd()
+        try:
+            os.chdir(tmp)
+            os.makedirs("options")
+            open(ob.STOP_FILE, "w").close()
+            with open(ob.CONFIG, "w") as f:
+                f.write('{"gamma": {"enabled": false}}')           # as configured: wheel only
+            sent = []
+
+            class Clock:
+                def clock(self):
+                    return {"is_open": True, "next_close": "2026-12-04T16:00:00-05:00"}
+
+            class B(ob.ShadowBroker):
+                def trade(self, *a, **k):
+                    sent.append(a)
+            with mock.patch.object(ob, "make_clients", lambda cfg: (Clock(), lambda st: B(st))), \
+                    mock.patch.object(ob, "log"), mock.patch.object(ob, "phone_push", lambda *a, **k: True), \
+                    mock.patch.object(ob, "ny_now", lambda: datetime.datetime(2026, 12, 4, 11, 0)):
+                _, out = ob.cycle(force_wheel=True)
+            self.assertEqual(out["wheel"], ["kill switch on: no new wheel trades"])
+            self.assertEqual(sent, [])
+        finally:
+            os.chdir(cwd)
+            shutil.rmtree(tmp)
+
+
 class Alerts(unittest.TestCase):
     """Phone alerts (2026-12-04): paper mode only, one per action, errors once a day."""
 

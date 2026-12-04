@@ -38,6 +38,7 @@ DATA = "https://data.alpaca.markets"
 CONFIG = "options/config.json"
 STATE_DIR = "options/state"
 LOG = "options/state/options.log"
+HEARTBEAT = "options/state/heartbeat.json"
 STOP_FILE = "options/STOP"
 R_FREE = 0.04
 
@@ -286,6 +287,10 @@ class ShadowBroker:
         """Shadow fills are immediate, so nothing is ever waiting."""
         return {}
 
+    def cash(self):
+        """Shadow has no account; the assignment-cover check is skipped."""
+        return None
+
     def trade(self, sym, qty, price, note, mult=1):
         """qty > 0 buys, < 0 sells. mult=100 for options. Returns the fill price."""
         pos = self.st["positions"].get(sym, {"qty": 0, "avg": 0.0, "mult": mult})
@@ -333,6 +338,10 @@ class PaperBroker:
             mult = 100 if p.get("asset_class") == "us_option" else 1
             out[p["symbol"]] = {"qty": int(float(p["qty"])), "avg": float(p["avg_entry_price"]), "mult": mult}
         return out
+
+    def cash(self):
+        """The paper account's cash, for the check that every short put could be assigned."""
+        return float(self.http.call("GET", TRADE_PAPER + "/v2/account").get("cash") or 0)
 
     def pending(self):
         """Open (unfilled) orders: symbol -> signed quantity still working (+ buy, - sell).
@@ -385,9 +394,16 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
         pos = broker.positions()
         opts = {s: p for s, p in pos.items() if p.get("mult") == 100}
         stocks = {s: p for s, p in pos.items() if p.get("mult", 1) == 1}
+    if broker.name == "paper":
+        acts += paper_events(st, opts, stocks, meta)
     if after_close:
         return acts
     pend = broker.pending()                                    # orders still working (paper mode)
+    problems = guard_problems(opts, stocks, pend, w, broker.cash())
+    if problems:
+        # checks against Alpaca's own records (2026-12-04): something is off, so place no new
+        # puts or calls this cycle; exits of existing shorts still run, they only reduce risk
+        acts.append("GUARD: no new orders: " + "; ".join(problems))
 
     # 2. manage open short options: take profit / stop loss
     for sym, p in list(opts.items()):
@@ -399,13 +415,17 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
             continue
         if ask <= prem * (1 - w["take_profit_pct"] / 100.0):
             broker.trade(sym, -p["qty"], ask, "take profit", mult=100)
+            st.setdefault("closed_by_bot", []).append(sym)
             acts.append("TAKE PROFIT %s: sold %.2f, bought back %.2f" % (sym, prem, ask))
             meta.pop(sym, None)
         elif ask >= prem * w["stop_loss_multiple"]:
             broker.trade(sym, -p["qty"], ask, "stop loss", mult=100)
+            st.setdefault("closed_by_bot", []).append(sym)
             acts.append("STOP LOSS %s: sold %.2f, bought back %.2f" % (sym, prem, ask))
             meta.pop(sym, None)
     opts = {s: p for s, p in broker.positions().items() if p.get("mult") == 100}
+    if problems:
+        return acts
 
     # 3. covered calls on assigned stock
     for root, p in stocks.items():
@@ -454,6 +474,61 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False):
         room -= need
         acts.append("SELL PUT %s x%d @ %.2f (delta %.2f, %dd, yield %.0f%%/yr, secures $%.0f)" % (
             c["symbol"], n, c["bid"], c["delta"], c["dte"], c["yield"] * 100, need))
+    return acts
+
+
+def guard_problems(opts, stocks, pend, w, cash):
+    """What must be true before the wheel adds risk; any breach blocks new orders this cycle.
+    - it only ever SELLS options, so a long option means something went wrong;
+    - cash secured by short puts, plus assigned stock, plus puts still working, stays within the
+      budget (5% slack for price moves on assigned stock);
+    - a stock never has a new put working while the wheel already holds a position in it;
+    - the account's cash covers every short put being assigned at once."""
+    out = []
+    longs = [s for s, p in opts.items() if p["qty"] > 0]
+    if longs:
+        out.append("long option(s) %s, the wheel only sells" % ", ".join(sorted(longs)))
+    puts = sum(parse_occ(s)[3] * 100 * -p["qty"] for s, p in opts.items() if p["qty"] < 0 and parse_occ(s)[2] == "put")
+    stock = sum(p["avg"] * p["qty"] for p in stocks.values() if p["qty"] > 0)
+    working = sum(parse_occ(s)[3] * 100 * -q for s, q in pend.items()
+                  if len(s) > 15 and q < 0 and parse_occ(s)[2] == "put")
+    if puts + stock + working > w["budget_usd"] * 1.05:
+        out.append("exposure $%.0f over the $%.0f budget" % (puts + stock + working, w["budget_usd"]))
+    held = {parse_occ(s)[0] for s in opts} | set(stocks)
+    doubled = sorted({parse_occ(s)[0] for s, q in pend.items() if len(s) > 15 and q < 0
+                      and parse_occ(s)[2] == "put" and parse_occ(s)[0] in held})
+    if doubled:
+        out.append("new put working on a stock already held: %s" % ", ".join(doubled))
+    if cash is not None and puts > cash:
+        out.append("cash $%.0f does not cover assignment of $%.0f in puts" % (cash, puts))
+    return out
+
+
+def paper_events(st, opts, stocks, meta):
+    """Paper mode: Alpaca settles expiries and assignments itself, so spot them by comparing what
+    the account holds now with what it held last cycle, and say so (they also go to the phone)."""
+    acts = []
+    prev_opts, prev_stock = st.get("seen_opts", {}), st.get("seen_stock", {})
+    closing = st.setdefault("closed_by_bot", [])
+    for sym, q in prev_opts.items():
+        if sym in opts:
+            continue
+        if sym in closing:                                     # our own buy-back filled: already alerted
+            closing.remove(sym)
+            meta.pop(sym, None)
+            continue
+        root = parse_occ(sym)[0]
+        if parse_occ(sym)[2] == "put" and stocks.get(root, {}).get("qty", 0) > prev_stock.get(root, 0):
+            acts.append("ASSIGNED %s: put %s x%d, now hold %d shares" % (root, sym, -q, stocks[root]["qty"]))
+        else:
+            acts.append("CLOSED by Alpaca (expired or assigned) %s x%d, premium kept $%.2f"
+                        % (sym, -q, meta.get(sym, 0) * 100 * abs(q)))
+        meta.pop(sym, None)
+    for root, q in prev_stock.items():
+        if stocks.get(root, {}).get("qty", 0) < q and not any(parse_occ(s)[0] == root for s in opts):
+            acts.append("CALLED AWAY %s: shares %d -> %d" % (root, q, stocks.get(root, {}).get("qty", 0)))
+    st["seen_opts"] = {s: p["qty"] for s, p in opts.items()}
+    st["seen_stock"] = {s: p["qty"] for s, p in stocks.items()}
     return acts
 
 
@@ -656,7 +731,7 @@ def cycle(force_wheel=False):
 _ALERTED = set()        # (day, text) of errors already sent, so a repeating error alerts once a day
 _TRADES_TODAY = []      # alert-worthy actions this process saw, for the day summary
 
-URGENT_PREFIXES = ("ERROR", "STOP LOSS", "ASSIGNED", "CALLED AWAY", "kill switch")
+URGENT_PREFIXES = ("ERROR", "GUARD", "STOP LOSS", "ASSIGNED", "CALLED AWAY", "kill switch")
 
 
 def phone_push(title, body, priority="default"):
@@ -689,7 +764,7 @@ def notify(name, acts, cfg, today):
         if a.startswith("skip "):
             continue
         urgent = a.startswith(URGENT_PREFIXES)
-        if a.startswith(("ERROR", "kill switch")):
+        if a.startswith(("ERROR", "GUARD", "kill switch")):
             key = (today.isoformat(), a[:120])
             if key in _ALERTED:
                 continue
@@ -750,6 +825,10 @@ def cmd_run(a):
         if not a.loop:
             return 0
         now = ny_now()
+        try:                                         # for watchdog.py: proof this loop is alive
+            write_json(HEARTBEAT, {"t": now.strftime("%Y-%m-%d %H:%M:%S"), "pid": os.getpid()})
+        except OSError:
+            pass
         if not clock.get("is_open") and now.hour * 60 + now.minute >= 16 * 60 + 15:
             log("session over; options bots exit until the next run")
             day_summary()
