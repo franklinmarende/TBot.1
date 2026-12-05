@@ -244,7 +244,7 @@ Template:
 - Why: short puts lose most on overnight gaps, and the 3x stop can't fill inside a gap.
 - Timing: puts sold now expire by about Dec 25, before January earnings, so this is needed by about
   Dec 20.
-- Status: APPROVED 2026-12-04. Being built after today's first wheel session. Earnings dates are estimated from
+- Status: APPROVED and applied 2026-12-04 14:27 (`6b8eb84`). The earnings cache is filled each New York day. Earnings dates are estimated from
   each company's SEC earnings filings, and ex-dividend dates come from Alpaca's corporate actions.
 
 ## P-13 Wheel: cap exposure by sector and in total  (2026-12-04, council loop 1, 3 of 4 seats)
@@ -267,3 +267,18 @@ Template:
 - Both out-of-sample tests failed: P-9 lost on 100 new stocks, and so did plain ORB.
 - Options: (a) keep it, frozen, as a measurement of live fills and slippage; (b) pause its task.
 - Status: open (your decision; nothing is built)
+## P-16 Update the nightly-review prompt's wheel budget from $20,000 to $100,000  (2026-12-05)
+- Change (review prompt only, not the bot): the scheduled task "autopilot-nightly-review" flags
+  secured puts plus assigned stock over **$20,000** as URGENT. You raised the wheel's `budget_usd` to
+  **$100,000** on 2026-12-04, and per-stock sizing now uses about $78–89k. So every night would raise
+  a false URGENT. Change the prompt's limit to the config's `budget_usd`, or to $100,000.
+- Evidence: 2026-12-04, the wheel's first paper day secured $78,450 in 11 short puts. That's within the
+  $100,000 config budget and 3.9× the prompt's $20,000.
+- Expected effect: URGENT flags only for a real budget breach.
+- How we'd know it worked: the next nightly review compares secured cash with `budget_usd` and stays quiet
+  below it.
+- Risk: none to trading. If you meant $20,000 as a hard ceiling, keep the prompt and lower `budget_usd`
+  instead.
+- Status: APPROVED and applied 2026-12-05 (your OK). The nightly-review prompt now flags URGENT
+  only when secured puts plus assigned stock exceed `wheel.budget_usd` in trading/options/config.json
+  ($100,000). The same edit fixed the `--project` path in its status command, which bash had mangled.

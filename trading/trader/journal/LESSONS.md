@@ -3,6 +3,44 @@
 Newest first. Each entry has a date, a status (hypothesis / supported / rejected), the evidence
 (trade count, numbers) and what it means for the bot.
 
+## 2026-12-05: council loop 2 (after the wheel's first paper day)
+- Built (minor changes, into the running bots; all 4 seats agreed):
+  - The wheel reports **fills, not orders**: "ORDER ..." lines (with bid/ask), then FILLED, PARTLY
+    FILLED or NOT FILLED from Alpaca's own positions. Only fills and risk events go to the phone.
+  - The **Nightly Review Prep** Windows task (00:20 Tue–Sat, wakes the PC) runs review.py and keeps
+    the PC awake 75 minutes, because last night's review stalled about 4 hours while the PC slept.
+  - The stock bot's "no new breakouts" line now says how many charts the scan read.
+- Not done, as advised: no tuning after one day. The $1,099 is premium collected for taking risk, not
+  profit. The wheel's pricing (at the bid) waits for a week of spread data.
+
+## 2026-12-04 session: no breakouts (0 trades); first day of the paper wheel
+- **Stock bot: 0 trades, $0.00.** The 10:30 scan read all 20 symbols (0 failed) and found 0
+  opening-range breakouts. The bot ran every cycle from 09:30 to the 15:55 close-out with 0 errors.
+  No gate stopped anything, because nothing reached the gates. Alpaca at review time: flat, no open
+  orders.
+- **Note (minor):** from 09:45 to 09:49 the bot skipped cycles with "scan did not write today's
+  watchlist". The first scan after the 15-minute range needs the 09:45 bar to close. It cost
+  5 minutes of the window. It mattered nothing today, but it would delay a breakout at 09:45.
+- **Running totals unchanged (n=5, all closed):** 5 wins / 0 losses, +$121.60, avg realized +0.81R
+  vs avg predicted −0.02R (gap +0.83R), profit factor undefined. Exits: 4 flat by close, 1 target,
+  0 stops. Still far below 10 trades for the predicted-R buckets and 20 for any lesson.
+- **P-3:** "news check failed" was 0 of 3 gate stops since it was applied (0 of 0 today). All-time
+  2 of 11 (18%), all on Dec 1. On track.
+- **P-8:** no trades, so no exit plans to check yet. `mc_stops` is ["or-low"] in config.
+- **P-9:** still retired. `p9_mode` "off", task "Day Trader Autopilot P-9" Disabled.
+- **Options wheel, day 1 on paper (PA3ZVKVCS):** 12 puts sent, 11 filled, 0 errors.
+  - Filled: INTC 55P x1, HOOD 67P x1, SOFI 12P x6, WFC 79P x1, BAC 45.5P x1, NU 11.5P x7,
+    UBER 64P x1, T 22.5P x3, KO 93P x1, PFE 28P x2, CSCO 105P x1. Expiries Dec 11 to Dec 24.
+  - The F 11P x7 order at $0.11 did not fill, and it is no longer open, so the day order expired.
+  - **Premium taken: about $1,100** (at fill prices). **$78,450 secured.** No take-profits,
+    stop-losses, assignments or covered calls yet.
+  - Every position is short, there are no long options, and no symbol has two orders.
+  - **Budget:** $78,450 is within the $100,000 wheel budget you set on 2026-12-04 (config
+    `budget_usd` 100000). It is about 3.9× the $20,000 limit still written in the nightly-review
+    prompt, which is out of date (see P-16).
+  - Positions expiring Dec 11 (INTC, UBER, WFC) are the first test of assignment handling. P-12
+    (skip earnings and ex-dividend dates) is approved but not applied yet. It is needed by about Dec 20.
+
 ## 2026-12-04: quant-projects.zip, 50/200 moving-average crossover vs just holding (pre-registered)
 - Tested in its own venv (`C:\Users\frank\quant-projects`, outside this repo), with the pass rule written
   down first (`PREREG.md` there). Yahoo daily closes 2015 to 2026, cash earns 4%, fees 5 bps a change for
