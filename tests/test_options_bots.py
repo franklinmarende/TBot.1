@@ -569,3 +569,22 @@ class BotDir(unittest.TestCase):
             "options_v1/state/heartbeat.json", "options_v1/STOP"))
         ob.set_bot_dir("options")
         self.assertEqual(ob.CONFIG, "options/config.json")
+
+    def test_v1_config_matches_the_tested_rules(self):
+        import json, os
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        v1 = json.load(open(os.path.join(root, "trading", "options_v1", "config.json")))
+        live = json.load(open(os.path.join(root, "trading", "options", "config.json")))
+        w = v1["wheel"]
+        self.assertEqual(w["stop_loss_multiple"], 0)
+        self.assertEqual(sorted(w["symbols"]), sorted(["XLF", "EEM", "SLV", "XLE", "GDX", "TLT"]))
+        self.assertFalse(w["earnings_gate"])
+        self.assertFalse(v1["gamma"]["enabled"])
+        self.assertEqual(v1["mode"], "paper")
+        # never the stock bot's or the live wheel's account, never their keys
+        self.assertNotEqual(v1["alpaca_key_env"], live["alpaca_key_env"])
+        self.assertNotIn(v1["alpaca_key_env"], ("ALPACA_API_KEY", "ALPACA_P9_API_KEY"))
+        self.assertIn("PA3ZEPONQ", v1["forbid_accounts"])
+        self.assertIn("PA3ZVKVCS", v1["forbid_accounts"])
+        for k in ("delta_min", "delta_max", "dte_min", "dte_max", "take_profit_pct"):
+            self.assertEqual(w[k], live["wheel"][k], k)

@@ -1,0 +1,38 @@
+{
+  "label": "Wheel V1",
+  "mode": "paper",
+  "alpaca_key_env": "ALPACA_V1_API_KEY",
+  "alpaca_secret_env": "ALPACA_V1_SECRET_KEY",
+  "forbid_accounts": [
+    "PA3ZEPONQ",
+    "PA3ZVKVCS"
+  ],
+  "alerts": true,
+  "loop_every_seconds": 60,
+  "wheel": {
+    "enabled": true,
+    "symbols": ["XLF", "EEM", "SLV", "XLE", "GDX", "TLT"],
+    "budget_usd": 100000,
+    "max_per_symbol_usd": 0,
+    "max_contracts": 10,
+    "max_sector_pct": 25,
+    "max_delta_pct": 0,
+    "earnings_gate": false,
+    "exdiv_gate": false,
+    "delta_min": 0.15,
+    "delta_max": 0.3,
+    "dte_min": 7,
+    "dte_max": 21,
+    "open_interest_min": 100,
+    "yield_min": 0.04,
+    "yield_max": 1.0,
+    "score_min": 0.05,
+    "max_spread_pct": 25,
+    "take_profit_pct": 50,
+    "stop_loss_multiple": 0,
+    "run_every_minutes": 30
+  },
+  "gamma": {
+    "enabled": false
+  }
+}

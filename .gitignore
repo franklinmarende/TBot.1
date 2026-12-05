@@ -14,3 +14,7 @@ trading/trader/mc/
 # Second autopilot (P-9 test on a second paper account): only its config is tracked
 trading/p9/trader/*
 !trading/p9/trader/config.json
+
+# second wheel (P-18 V1): runtime files
+trading/options_v1/state/
+trading/options_v1/STOP
