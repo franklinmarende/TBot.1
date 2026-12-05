@@ -324,7 +324,7 @@ class PaperBroker:
     """Real orders on a SEPARATE paper account, through marketable limit orders."""
     name = "paper"
 
-    def __init__(self, http, cfg):
+    def __init__(self, http, cfg, st=None):
         self.http = http
         acct = http.call("GET", TRADE_PAPER + "/v2/account")
         num = str(acct.get("account_number") or "")
@@ -333,12 +333,15 @@ class PaperBroker:
         if num in cfg.get("forbid_accounts", []):
             raise BotError("refusing: %s is the autopilot's account; the options bots need their own paper account" % num)
         self.n = 0
+        self.st = st if st is not None else {}
+        self._last_pos = {}
 
     def positions(self):
         out = {}
         for p in self.http.call("GET", TRADE_PAPER + "/v2/positions"):
             mult = 100 if p.get("asset_class") == "us_option" else 1
             out[p["symbol"]] = {"qty": int(float(p["qty"])), "avg": float(p["avg_entry_price"]), "mult": mult}
+        self._last_pos = out
         return out
 
     def cash(self):
@@ -365,6 +368,10 @@ class PaperBroker:
                 "client_order_id": "ob-%s-%s-%d" % (sym, ny_now().strftime("%Y%m%d%H%M%S"), self.n)}
         o = self.http.call("POST", TRADE_PAPER + "/v2/orders", body)
         log("  order %s %s %s @ %.2f (%s): %s" % (body["side"], abs(qty), sym, price, note, o.get("status")))
+        # remember it, so the next cycle can report FILLED / NOT FILLED from Alpaca's own positions
+        self.st.setdefault("sent", {})[sym] = {"qty": qty, "price": price, "note": note,
+                                               "before": (self._last_pos.get(sym) or {}).get("qty", 0),
+                                               "t": ny_now().strftime("%Y-%m-%d %H:%M")}
         return price
 
 
@@ -409,11 +416,12 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False, ev
         pos = broker.positions()
         opts = {s: p for s, p in pos.items() if p.get("mult") == 100}
         stocks = {s: p for s, p in pos.items() if p.get("mult", 1) == 1}
+    pend = broker.pending()                                    # orders still working (paper mode)
     if broker.name == "paper":
+        acts += fill_events(st, opts, stocks, pend, meta)
         acts += paper_events(st, opts, stocks, meta)
     if after_close:
         return acts
-    pend = broker.pending()                                    # orders still working (paper mode)
     problems = guard_problems(opts, stocks, pend, w, broker.cash())
     if problems:
         # checks against Alpaca's own records (2026-12-04): something is off, so place no new
@@ -431,12 +439,12 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False, ev
         if ask <= prem * (1 - w["take_profit_pct"] / 100.0):
             broker.trade(sym, -p["qty"], ask, "take profit", mult=100)
             st.setdefault("closed_by_bot", []).append(sym)
-            acts.append("TAKE PROFIT %s: sold %.2f, bought back %.2f" % (sym, prem, ask))
+            acts.append(order_word(broker) + "TAKE PROFIT %s: sold %.2f, buying back at %.2f (bid/ask %.2f/%.2f)" % (sym, prem, ask, bid, ask))
             meta.pop(sym, None)
         elif ask >= prem * w["stop_loss_multiple"]:
             broker.trade(sym, -p["qty"], ask, "stop loss", mult=100)
             st.setdefault("closed_by_bot", []).append(sym)
-            acts.append("STOP LOSS %s: sold %.2f, bought back %.2f" % (sym, prem, ask))
+            acts.append(order_word(broker) + "STOP LOSS %s: sold %.2f, buying back at %.2f (bid/ask %.2f/%.2f)" % (sym, prem, ask, bid, ask))
             meta.pop(sym, None)
     opts = {s: p for s, p in broker.positions().items() if p.get("mult") == 100}
     if problems:
@@ -458,7 +466,7 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False, ev
             n = p["qty"] // 100
             broker.trade(best["symbol"], -n, best["bid"], "covered call", mult=100)
             meta[best["symbol"]] = best["bid"]
-            acts.append("SELL CALL %s x%d @ %.2f (delta %.2f, %dd)" % (best["symbol"], n, best["bid"], best["delta"], best["dte"]))
+            acts.append(order_word(broker) + "SELL CALL %s x%d @ %.2f (bid/ask %.2f/%.2f, delta %.2f, %dd)" % (best["symbol"], n, best["bid"], best["bid"], best.get("ask", 0), best["delta"], best["dte"]))
 
     # 4. cash-secured puts within the budget (no new entries in the last 30 minutes)
     if now_m > close_m - 30:
@@ -519,8 +527,48 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False, ev
         broker.trade(c["symbol"], -n, c["bid"], "cash-secured put", mult=100)
         meta[c["symbol"]] = c["bid"]
         room -= need
-        acts.append("SELL PUT %s x%d @ %.2f (delta %.2f, %dd, yield %.0f%%/yr, secures $%.0f)" % (
-            c["symbol"], n, c["bid"], c["delta"], c["dte"], c["yield"] * 100, need))
+        acts.append(order_word(broker) + "SELL PUT %s x%d @ %.2f (bid/ask %.2f/%.2f, delta %.2f, %dd, yield %.0f%%/yr, secures $%.0f)" % (
+            c["symbol"], n, c["bid"], c["bid"], c.get("ask", 0), c["delta"], c["dte"], c["yield"] * 100, need))
+    return acts
+
+
+def order_word(broker):
+    """Paper orders are only SENT here: say so, and report the fill when Alpaca confirms it."""
+    return "ORDER " if broker.name == "paper" else ""
+
+
+FILL_LABELS = {"cash-secured put": "SELL PUT", "covered call": "SELL CALL", "take profit": "TAKE PROFIT buy-back",
+               "stop loss": "STOP LOSS buy-back"}
+
+
+def fill_events(st, opts, stocks, pend, meta):
+    """Paper mode: settle every order the wheel sent against Alpaca's own positions and working
+    orders. Still working: wait. Gone: FILLED (or PARTLY FILLED) if the position moved by the
+    order's quantity, else NOT FILLED (expired or cancelled; a day limit at the bid can go
+    unfilled). Also drops premium notes for anything no longer held, working or sent."""
+    acts = []
+    sent = st.setdefault("sent", {})
+    pos = dict(opts)
+    pos.update(stocks)
+    for sym, rec in list(sent.items()):
+        if sym in pend:
+            continue
+        want = int(rec.get("qty") or 0)
+        moved = (pos.get(sym) or {}).get("qty", 0) - int(rec.get("before") or 0)
+        got = min(abs(moved), abs(want)) if want and moved and (moved < 0) == (want < 0) else 0
+        label = FILL_LABELS.get(rec.get("note"), rec.get("note") or "order")
+        if got == abs(want):
+            acts.append("FILLED %s %s x%d @ %.2f" % (label, sym, abs(want), float(rec.get("price") or 0)))
+        elif got:
+            acts.append("PARTLY FILLED %s %s %d of %d @ %.2f" % (label, sym, got, abs(want), float(rec.get("price") or 0)))
+        else:
+            acts.append("NOT FILLED %s %s x%d @ %.2f (expired or cancelled)" % (label, sym, abs(want), float(rec.get("price") or 0)))
+            if want < 0:
+                meta.pop(sym, None)
+        del sent[sym]
+    for sym in list(meta):
+        if sym not in opts and sym not in pend and sym not in sent:
+            meta.pop(sym, None)
     return acts
 
 
@@ -778,7 +826,7 @@ def make_clients(cfg):
         if not (okey and osec):
             raise BotError('mode "paper" needs %s / %s for a separate paper account' % (kname, sname))
         http = Http(okey, osec)
-        return Market(http), (lambda st: PaperBroker(http, cfg))
+        return Market(http), (lambda st: PaperBroker(http, cfg, st))
     if cfg["mode"] != "shadow":
         raise BotError('mode must be "shadow" or "paper"')
     key = okey or os.environ.get("ALPACA_API_KEY", "")
@@ -867,9 +915,11 @@ def notify(name, acts, cfg, today):
         return 0
     sent = 0
     for a in acts:
-        if a.startswith("skip "):
+        # "skip" lines are noise; "ORDER" lines are only sent orders: the FILLED / NOT FILLED line
+        # that follows from Alpaca's own positions is what goes to the phone (council loop 2)
+        if a.startswith(("skip ", "ORDER ")):
             continue
-        urgent = a.startswith(URGENT_PREFIXES)
+        urgent = a.startswith(URGENT_PREFIXES) or "STOP LOSS" in a
         if a.startswith(("ERROR", "GUARD", "kill switch")):
             key = (today.isoformat(), a[:120])
             if key in _ALERTED:
@@ -906,8 +956,10 @@ def day_summary():
                       if p.get("mult") == 100 and p["qty"] < 0 and parse_occ(s)[2] == "put")
         stock = ", ".join("%s %d" % (s, p["qty"]) for s, p in pos.items() if p.get("mult", 1) == 1) or "none"
         long_opts = [s for s, p in pos.items() if p.get("mult") == 100 and p["qty"] > 0]
-        body = "%d action(s) today. Short puts %d (secures $%.0f), short calls %d. Stock: %s. Open orders: %d." % (
-            len(_TRADES_TODAY), puts, secured, calls, stock, len(pend))
+        filled = sum(1 for a in _TRADES_TODAY if a.startswith(("FILLED", "PARTLY FILLED")))
+        unfilled = [a for a in _TRADES_TODAY if a.startswith("NOT FILLED")]
+        body = "%d filled, %d not filled today. Short puts %d (secures $%.0f), short calls %d. Stock: %s. Open orders: %d." % (
+            filled, len(unfilled), puts, secured, calls, stock, len(pend))
         if long_opts:
             body = "CHECK: long options %s (the wheel should only be short). " % ", ".join(long_opts) + body
         return phone_push("Options wheel day over [PAPER]", body, "high" if long_opts else "default")

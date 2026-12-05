@@ -406,6 +406,55 @@ class Caps(unittest.TestCase):
         self.assertEqual(ob.DEFAULTS["wheel"]["max_delta_pct"], 30)
 
 
+class Fills(unittest.TestCase):
+    """Council loop 2 (2026-12-05): an order is reported when Alpaca shows the fill, not when sent."""
+
+    def test_filled_partly_filled_not_filled_and_still_working(self):
+        st = {"sent": {"INTC261211P00055000": {"qty": -1, "price": 1.03, "note": "cash-secured put", "before": 0},
+                       "SOFI261224P00012000": {"qty": -6, "price": 0.22, "note": "cash-secured put", "before": 0},
+                       "F261218P00011000": {"qty": -7, "price": 0.11, "note": "cash-secured put", "before": 0},
+                       "BAC261218P00045500": {"qty": -1, "price": 0.47, "note": "cash-secured put", "before": 0},
+                       "KO261218P00093000": {"qty": 1, "price": 0.20, "note": "take profit", "before": -1}}}
+        meta = {"F261218P00011000": 0.11, "INTC261211P00055000": 1.03, "OLD261211P00010000": 0.5}
+        opts = {"INTC261211P00055000": {"qty": -1, "mult": 100}, "SOFI261224P00012000": {"qty": -4, "mult": 100}}
+        pend = {"BAC261218P00045500": -1}
+        acts = ob.fill_events(st, opts, {}, pend, meta)
+        self.assertIn("FILLED SELL PUT INTC261211P00055000 x1 @ 1.03", acts)
+        self.assertIn("PARTLY FILLED SELL PUT SOFI261224P00012000 4 of 6 @ 0.22", acts)
+        self.assertIn("NOT FILLED SELL PUT F261218P00011000 x7 @ 0.11 (expired or cancelled)", acts)
+        self.assertIn("FILLED TAKE PROFIT buy-back KO261218P00093000 x1 @ 0.20", acts)
+        self.assertEqual(list(st["sent"]), ["BAC261218P00045500"])            # still working: wait
+        self.assertEqual(sorted(meta), ["INTC261211P00055000"])               # stale notes dropped
+
+    def test_paper_broker_remembers_what_it_sent(self):
+        class Http:
+            def call(self, method, url, body=None):
+                if url.endswith("/v2/account"):
+                    return {"account_number": "PA9OTHER"}
+                if url.endswith("/v2/positions"):
+                    return [{"symbol": "F261218P00011000", "qty": "-2", "avg_entry_price": "0.1", "asset_class": "us_option"}]
+                return {"status": "new"}
+        st = {}
+        b = ob.PaperBroker(Http(), {"forbid_accounts": ["PA3ZEPONQ"]}, st)
+        b.positions()
+        from unittest import mock
+        with mock.patch.object(ob, "log"):
+            b.trade("F261218P00011000", -3, 0.11, "cash-secured put", mult=100)
+        self.assertEqual(st["sent"]["F261218P00011000"]["before"], -2)
+        self.assertEqual(st["sent"]["F261218P00011000"]["qty"], -3)
+
+    def test_order_lines_are_not_alerted_but_fills_are(self):
+        from unittest import mock
+        sent = []
+        with mock.patch.object(ob, "phone_push", lambda t, b, pr="default": sent.append((b, pr)) or True):
+            ob.notify("wheel", ["ORDER SELL PUT F261218P00011000 x7 @ 0.11 (bid/ask 0.11/0.15)",
+                                "NOT FILLED SELL PUT F261218P00011000 x7 @ 0.11 (expired or cancelled)",
+                                "FILLED STOP LOSS buy-back KO261218P00093000 x1 @ 1.80"],
+                      dict(ob.DEFAULTS, mode="paper"), TODAY)
+        self.assertEqual([s[0][:10] for s in sent], ["NOT FILLED", "FILLED STO"])
+        self.assertEqual(sent[1][1], "high")                                     # stop loss is urgent
+
+
 class Alerts(unittest.TestCase):
     """Phone alerts (2026-12-04): paper mode only, one per action, errors once a day."""
 
