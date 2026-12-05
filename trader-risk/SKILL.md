@@ -147,6 +147,18 @@ reward:risk 0.44. At 9:40 they are blocked by the window (no new entries
 before 9:45). The 3:55 PM sell that closes the position passes, even though
 it is after the 3:30 entry cutoff: it is an exit.
 
+## The last gate: guard.py
+
+`/trader-autotrade` runs one more check right before an order goes to Alpaca: `guard.py`, on the
+exact order Alpaca would get and on what Alpaca itself reports (positions, equity, buying power). It
+is fail-closed: if the positions or the account cannot be read, or the order has no price to value
+it with, the buy is denied. It denies a buy over `max_order_usd`, total exposure over
+`guard.max_total_exposure_usd` (default: `budget`, else equity), exposure over `guard.max_leverage`
+x equity (default 1.0, or 2.0 with `allow_margin`), a buy over buying power, a blocked ticker, an
+option or crypto symbol, fractional shares when `fractional` is off, and more than
+`max_orders_per_day` orders. A sell that only reduces a position always passes, so getting out
+never fails. Adapted from HKUDS/Vibe-Trading (MIT); see trader-timemachine/THIRD_PARTY_NOTICES.md.
+
 ## Rules
 
 - A PASS only means the order is allowed to be shown to the user. It is not a yes.
