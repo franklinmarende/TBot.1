@@ -53,7 +53,7 @@ def heartbeat_time(path):
         return None
 
 
-def bots_to_watch(cfg, auto, opt_cfg):
+def bots_to_watch(cfg, auto, opt_cfg, v1_cfg=None):
     """[(name, how to get its last sign of life)] for the bots that should be running."""
     out = []
     if auto.get("enabled") and not os.path.exists(at.STOP_FILE):
@@ -61,6 +61,11 @@ def bots_to_watch(cfg, auto, opt_cfg):
     wheel_on = (opt_cfg.get("wheel") or {}).get("enabled", True) and opt_cfg.get("mode", "shadow") in ("paper", "shadow")
     if opt_cfg and wheel_on and not os.path.exists("options/STOP"):
         out.append(("Options wheel", lambda: heartbeat_time("options/state/heartbeat.json")))
+    # the second wheel (P-18 V1, its own account) is watched once its keys are set
+    v1 = v1_cfg or {}
+    if (v1 and (v1.get("wheel") or {}).get("enabled", True) and not os.path.exists("options_v1/STOP")
+            and at.env_value(v1.get("alpaca_key_env") or "ALPACA_V1_API_KEY")):
+        out.append(("Wheel V1", lambda: heartbeat_time("options_v1/state/heartbeat.json")))
     return out
 
 
@@ -102,7 +107,8 @@ def main(argv=None):
         print("watchdog: market closed or outside 9:40-15:50 ET; nothing to check")
         return 0
     opt_cfg = at.read_json("options/config.json", {}) or {}
-    alerts, state = check(now, [(n, f()) for n, f in bots_to_watch(cfg, auto, opt_cfg)], at.read_json(STATE, {}) or {})
+    v1_cfg = at.read_json("options_v1/config.json", {}) or {}
+    alerts, state = check(now, [(n, f()) for n, f in bots_to_watch(cfg, auto, opt_cfg, v1_cfg)], at.read_json(STATE, {}) or {})
     for title, body, pr in alerts:
         print("ALERT %s: %s" % (title, body))
         if not a.dry_run:

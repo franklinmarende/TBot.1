@@ -76,5 +76,26 @@ class Files(unittest.TestCase):
             os.chdir(cwd)
 
 
+    def test_v1_wheel_watched_only_once_its_keys_exist(self):
+        cwd = os.getcwd()
+        os.chdir(self.dir)
+        old = os.environ.get("TEST_V1_KEY")
+        try:
+            v1 = {"mode": "paper", "alpaca_key_env": "TEST_V1_KEY"}
+            names = lambda: [n for n, _ in wd.bots_to_watch({}, {"enabled": False}, {}, v1)]
+            os.environ["TEST_V1_KEY"] = ""
+            self.assertEqual(names(), [])                       # no keys yet: the bot can't run
+            os.environ["TEST_V1_KEY"] = "x"
+            self.assertEqual(names(), ["Wheel V1"])
+            os.makedirs("options_v1")
+            open("options_v1/STOP", "w").close()
+            self.assertEqual(names(), [])
+        finally:
+            if old is None:
+                os.environ.pop("TEST_V1_KEY", None)
+            else:
+                os.environ["TEST_V1_KEY"] = old
+            os.chdir(cwd)
+
 if __name__ == "__main__":
     unittest.main()
