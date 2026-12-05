@@ -741,7 +741,9 @@ def cycle(dry=False):
             and h["symbol"] not in st["skipped"]]
     if not hits:
         write_json(STATE, st)
-        return "wait", "no new breakouts"
+        # say how many charts the scan read, so a quiet day can't be mistaken for a broken scan
+        return "wait", "no new breakouts (scanned %s of %s, %s failed, %d broken out so far)" % (
+            wl.get("scanned", "?"), wl.get("universe", "?"), wl.get("failed", "?"), len(all_hits))
 
     for h in hits[: int(auto["max_candidates_per_cycle"])]:
         sym = h["symbol"]
