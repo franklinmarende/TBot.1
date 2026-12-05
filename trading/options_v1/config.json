@@ -3,6 +3,7 @@
   "mode": "paper",
   "alpaca_key_env": "ALPACA_V1_API_KEY",
   "alpaca_secret_env": "ALPACA_V1_SECRET_KEY",
+  "require_account": "PA3O3LSN7",
   "forbid_accounts": [
     "PA3ZEPONQ",
     "PA3ZVKVCS"

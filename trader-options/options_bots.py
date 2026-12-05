@@ -343,6 +343,9 @@ class PaperBroker:
             raise BotError("refusing: account %s is not a paper account" % num)
         if num in cfg.get("forbid_accounts", []):
             raise BotError("refusing: %s is the autopilot's account; the options bots need their own paper account" % num)
+        want = str(cfg.get("require_account") or "")
+        if want and num != want:
+            raise BotError("refusing: keys open account %s, this bot is locked to %s" % (num, want))
         self.n = 0
         self.st = st if st is not None else {}
         self._last_pos = {}

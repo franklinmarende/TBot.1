@@ -586,5 +586,23 @@ class BotDir(unittest.TestCase):
         self.assertNotIn(v1["alpaca_key_env"], ("ALPACA_API_KEY", "ALPACA_P9_API_KEY"))
         self.assertIn("PA3ZEPONQ", v1["forbid_accounts"])
         self.assertIn("PA3ZVKVCS", v1["forbid_accounts"])
+        self.assertEqual(v1["require_account"], "PA3O3LSN7")
         for k in ("delta_min", "delta_max", "dte_min", "dte_max", "take_profit_pct"):
             self.assertEqual(w[k], live["wheel"][k], k)
+
+
+class AccountLock(unittest.TestCase):
+    class FakeHttp:
+        def __init__(self, num):
+            self.num = num
+
+        def call(self, method, url, body=None):
+            assert method == "GET"
+            return {"account_number": self.num}
+
+    def test_locked_bot_refuses_any_other_account(self):
+        cfg = {"forbid_accounts": [], "require_account": "PA3O3LSN7"}
+        ob.PaperBroker(self.FakeHttp("PA3O3LSN7"), cfg)                 # the right one is fine
+        with self.assertRaises(ob.BotError):
+            ob.PaperBroker(self.FakeHttp("PA3ZVKVCS"), cfg)
+        ob.PaperBroker(self.FakeHttp("PA3ZVKVCS"), {"forbid_accounts": []})   # no lock: as before
