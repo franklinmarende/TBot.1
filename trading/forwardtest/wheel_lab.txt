@@ -1,0 +1,16 @@
+Wheel backtest, Alpaca option bars. Rules: WHEEL_PREREG.md.
+
+=== haircut h = 5%, 2024-02-01 to 2026-12-03
+  wheel       : total  +27.3%  Sharpe  0.93  max drawdown  -14.2%  | 2024  +8.6%  2025-26 +19.5%
+  buy & hold  : total  +85.7%  Sharpe  0.86  max drawdown  -34.6%  (equal weight, same 12 stocks)
+  activity    : puts 856, tp 1038, stop 261, assigned 30, calls 536, called 25, earn_skip 953, expired 38
+  average cash secured $71802 of $100000
+  PRE-REGISTERED VERDICT (binding for h=5% only): PASS
+
+=== haircut h = 15%, 2024-02-01 to 2026-12-03
+  wheel       : total  +10.7%  Sharpe  0.32  max drawdown  -25.3%  | 2024  -3.6%  2025-26 +14.1%
+  buy & hold  : total  +85.7%  Sharpe  0.86  max drawdown  -34.6%  (equal weight, same 12 stocks)
+  activity    : puts 322, tp 309, stop 93, assigned 4, calls 94, called 2, earn_skip 129, expired 8
+  average cash secured $26905 of $100000
+  PRE-REGISTERED VERDICT (binding for h=5% only): NO PROVEN EDGE
+
