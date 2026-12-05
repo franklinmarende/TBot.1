@@ -25,7 +25,7 @@ class Keys(unittest.TestCase):
         self.assertEqual((api.key, api.secret), ("k2", "s2"))
 
     def test_missing_keys_name_the_variables_not_the_values(self):
-        with mock.patch.dict(os.environ, {"ALPACA_API_KEY": "k1", "ALPACA_SECRET_KEY": "s1"}), \
+        with mock.patch.dict(os.environ, {"ALPACA_API_KEY": "k1", "ALPACA_SECRET_KEY": "s1"}, clear=True), \
                 mock.patch.object(at, "env_value", lambda n: os.environ.get(n, "")):
             with self.assertRaises(at.AutoError) as e:
                 at.make_api({"alpaca_key_env": "ALPACA_P9_API_KEY", "alpaca_secret_env": "ALPACA_P9_SECRET_KEY"})
