@@ -29,6 +29,8 @@ Changes from the originals:
     python options_bots.py once          # one cycle of both bots
     python options_bots.py status        # positions and P&L
     (run from the trading folder, or pass --project)
+    --bot-dir options_v1                 # a second wheel with its own config, state, log and STOP
+                                         # file (default "options": the live wheel)
 """
 import argparse, datetime, json, math, os, sys, time, urllib.error, urllib.parse, urllib.request
 
@@ -40,6 +42,15 @@ STATE_DIR = "options/state"
 LOG = "options/state/options.log"
 HEARTBEAT = "options/state/heartbeat.json"
 STOP_FILE = "options/STOP"
+
+
+def set_bot_dir(d):
+    """Point config, state, log, heartbeat and kill switch at another bot folder (e.g. options_v1),
+    so a second wheel runs from the same code on its own account without touching the first."""
+    global CONFIG, STATE_DIR, LOG, HEARTBEAT, STOP_FILE
+    d = d.strip("/\\") or "options"
+    CONFIG, STATE_DIR, STOP_FILE = d + "/config.json", d + "/state", d + "/STOP"
+    LOG, HEARTBEAT = STATE_DIR + "/options.log", STATE_DIR + "/heartbeat.json"
 R_FREE = 0.04
 
 DEFAULTS = {
@@ -441,7 +452,7 @@ def wheel_cycle(mkt, broker, st, w, today, now_m, close_m, after_close=False, ev
             st.setdefault("closed_by_bot", []).append(sym)
             acts.append(order_word(broker) + "TAKE PROFIT %s: sold %.2f, buying back at %.2f (bid/ask %.2f/%.2f)" % (sym, prem, ask, bid, ask))
             meta.pop(sym, None)
-        elif ask >= prem * w["stop_loss_multiple"]:
+        elif w["stop_loss_multiple"] and ask >= prem * w["stop_loss_multiple"]:   # 0 = no stop (V1)
             broker.trade(sym, -p["qty"], ask, "stop loss", mult=100)
             st.setdefault("closed_by_bot", []).append(sym)
             acts.append(order_word(broker) + "STOP LOSS %s: sold %.2f, buying back at %.2f (bid/ask %.2f/%.2f)" % (sym, prem, ask, bid, ask))
@@ -927,7 +938,7 @@ def notify(name, acts, cfg, today):
             _ALERTED.add(key)
         else:
             _TRADES_TODAY.append(a)
-        phone_push("Options %s [PAPER]" % name, a[:300], "high" if urgent else "default")
+        phone_push("%s %s [PAPER]" % (cfg.get("label") or "Options", name), a[:300], "high" if urgent else "default")
         sent += 1
     return sent
 
@@ -962,7 +973,7 @@ def day_summary():
             filled, len(unfilled), puts, secured, calls, stock, len(pend))
         if long_opts:
             body = "CHECK: long options %s (the wheel should only be short). " % ", ".join(long_opts) + body
-        return phone_push("Options wheel day over [PAPER]", body, "high" if long_opts else "default")
+        return phone_push("%s wheel day over [PAPER]" % (cfg.get("label") or "Options"), body, "high" if long_opts else "default")
     except Exception as e:
         log("  options day summary not sent: %s" % e)
         return False
@@ -1030,8 +1041,10 @@ def main(argv=None):
     p.add_argument("cmd", choices=["run", "once", "status"])
     p.add_argument("--loop", action="store_true")
     p.add_argument("--project", default=os.path.join(os.path.dirname(HERE), "trading"))
+    p.add_argument("--bot-dir", default="options", help="bot folder under the project (default: options)")
     a = p.parse_args(argv)
     os.chdir(a.project)
+    set_bot_dir(a.bot_dir)
     try:
         return {"run": cmd_run, "once": cmd_once, "status": cmd_status}[a.cmd](a)
     except BotError as e:

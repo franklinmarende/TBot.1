@@ -124,6 +124,19 @@ class Wheel(unittest.TestCase):
         self.assertTrue(any(a.startswith("STOP LOSS") for a in acts), acts)
         self.assertLess(st2["realized"], 0)
 
+    def test_no_stop_when_multiple_is_zero(self):
+        """V1 (P-18): stop_loss_multiple 0 holds the put through a blow-out; take profit still works."""
+        w = dict(W, symbols=["F"], stop_loss_multiple=0)
+        ob.wheel_cycle(self.m, self.b, self.st, w, TODAY, 11 * 60, 16 * 60)
+        sym = next(iter(self.st["positions"]))
+        self.m.over[sym] = (5.0, 5.1)                                    # far past 3x
+        acts = ob.wheel_cycle(self.m, self.b, self.st, dict(w, symbols=[]), TODAY, 11 * 60, 16 * 60)
+        self.assertFalse(any("STOP LOSS" in a for a in acts), acts)
+        self.assertIn(sym, self.st["positions"])
+        self.m.over[sym] = (0.0, 0.001)
+        acts = ob.wheel_cycle(self.m, self.b, self.st, dict(w, symbols=[]), TODAY, 11 * 60, 16 * 60)
+        self.assertTrue(any(a.startswith("TAKE PROFIT") for a in acts), acts)
+
     def test_assignment_then_covered_call_above_cost(self):
         self.run_once()
         put = next(s for s in self.st["positions"] if s.startswith("F"))
@@ -543,3 +556,16 @@ class PaperGuard(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BotDir(unittest.TestCase):
+    def tearDown(self):
+        ob.set_bot_dir("options")
+
+    def test_second_bot_has_its_own_files(self):
+        ob.set_bot_dir("options_v1")
+        self.assertEqual((ob.CONFIG, ob.STATE_DIR, ob.LOG, ob.HEARTBEAT, ob.STOP_FILE), (
+            "options_v1/config.json", "options_v1/state", "options_v1/state/options.log",
+            "options_v1/state/heartbeat.json", "options_v1/STOP"))
+        ob.set_bot_dir("options")
+        self.assertEqual(ob.CONFIG, "options/config.json")
