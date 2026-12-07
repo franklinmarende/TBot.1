@@ -379,6 +379,13 @@ def render(order, idx, total, cfg, risk, state, today):
     return "\n".join(lines), ready
 
 
+def ref_price(order):
+    """The price an order is valued at: its limit price, else the plan's entry. None if neither."""
+    if str(order.get("type", "market")) == "limit" and _f(order.get("limit_price")):
+        return _f(order["limit_price"])
+    return _f((order.get("plan") or {}).get("entry"))
+
+
 def ticket_json(order, idx, cfg, risk, state, today):
     ready, label, rv = status_of(order, risk, state, today)
     loss, stop = max_loss(order)
@@ -386,7 +393,7 @@ def ticket_json(order, idx, cfg, risk, state, today):
             "fingerprint": fingerprint(order), "paper": bool(cfg.get("paper", True)),
             "broker": cfg.get("broker", "alpaca"), "tool": "place_stock_order",
             "tool_input": tool_input(order), "why": order.get("why", ""),
-            "bracket": is_bracket(order), "max_loss": loss, "stop": stop}
+            "bracket": is_bracket(order), "max_loss": loss, "stop": stop, "price": ref_price(order)}
 
 
 # ---------------------------------------------------------------- fills -> portfolio

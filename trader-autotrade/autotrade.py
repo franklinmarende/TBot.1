@@ -627,6 +627,37 @@ def p9_record(st, today, all_hits, auto):
     return rows
 
 
+def guard_check(api, st, t, cfg=None):
+    """trader-risk/guard.py on the exact order, with Alpaca's own positions and account (fail-closed)."""
+    try:
+        positions = api.positions()
+    except AutoError:
+        positions = None
+    try:
+        account = api.account()
+    except AutoError:
+        account = None
+    if cfg is None:
+        cfg, _ = load_config()
+    return _guard().check(t["tool_input"], t.get("price"), positions, account, len(st.get("traded", [])), cfg)
+
+
+_GUARD = []
+
+
+def _guard():
+    if not _GUARD:
+        import importlib.util
+        path = os.path.join(PACK, "trader-risk", "guard.py")
+        if not os.path.exists(path):
+            raise AutoError("missing %s: no order goes out without the pre-trade guard" % path)
+        spec = importlib.util.spec_from_file_location("trader_guard", path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _GUARD.append(mod)
+    return _GUARD[0]
+
+
 def place_one(api, st, dry):
     """budget -> risk -> ticket -> Alpaca. Returns True when an order went in."""
     code, _ = step("trader-budget/size.py", "--write")
@@ -643,6 +674,9 @@ def place_one(api, st, dry):
         return False, "ticket not readable"
     if not t.get("ready"):
         return False, "ticket: " + t.get("status", "not ready")
+    ok, why = guard_check(api, st, t)
+    if not ok:
+        return False, why
     if dry:
         return False, "DRY RUN, would place: " + t["plain"]
     code, out = step("trader-broker/ticket.py", "approve", "--index", "1",

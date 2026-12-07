@@ -137,6 +137,25 @@ side. It did in 53.6 %. The replays came out close to a coin flip, and the
 real history was slightly worse than even. That is the honest answer for this setup, and it is what
 the user should hear before `/trader-budget` sizes 8 shares.
 
+## Is the edge real? validate.py
+
+The time machine asks how one trade might go. `validate.py` asks whether a rule's record is an edge
+or luck, from any list of trade results (a CSV or JSON with a date and an R per row, like
+`trading/forwardtest/ledger.csv`). Research only: it reads a file and never places anything.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/validate.py" report ledger.csv --trials 12
+python3 "${CLAUDE_SKILL_DIR}/validate.py" walkforward ledger.csv --unit week --train 2 --test 1 --holdout 1
+```
+
+`report` gives, per rule: a bootstrap range for total R, PSR (the chance the per-trade Sharpe is
+really above zero), the deflated Sharpe (DSR) once you say how many rules you tried (`--trials`), the
+drawdowns a reshuffled trade order could give, profit per window, and an extra-slippage grid (needs
+`entry` and `stop` columns) with where the result turns negative. `walkforward` picks a rule on
+training periods only, freezes it, scores the next periods, keeps an optional holdout untouched, and
+reports PBO (probability of backtest overfitting: above 50% means picking the in-sample best is
+worse than random). Ported from HKUDS/Vibe-Trading (MIT); see THIRD_PARTY_NOTICES.md here.
+
 ## Rules
 
 - Every number comes from the run. Never round a coin flip up into an edge.
